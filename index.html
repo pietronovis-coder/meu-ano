@@ -78,6 +78,11 @@
           <div class="progress-metrics"><div><strong id="completedCount">0</strong><span>tarefas feitas</span></div><div><strong id="streakCount">0</strong><span>dias seguidos</span></div><div><strong id="badgesCount">0/6</strong><span>selinhos</span></div></div>
           <div class="badges-heading"><span>SEUS SELINHOS</span><span>✧</span></div>
           <div id="badges" class="badges"></div>
+          <div id="activitySection" hidden>
+            <div class="badges-heading"><span>POR ATIVIDADE</span><span>✧</span></div>
+            <p class="badge-note">Até seis atividades frequentes. Toque nos selinhos para ver os critérios.</p>
+            <div id="activityBadges" class="badges"></div>
+          </div>
           <p class="progress-note">10 pontos por tarefa concluída. 50 pontos por nível.</p>
         </section>
       </aside>
@@ -158,7 +163,8 @@
     <div class="help-content">
       <h3>Seu calendário</h3><p>O aplicativo abre no mês atual; o botão Ano mostra os 12 meses. Escolha um dia e crie suas tarefas. Para criar em vários dias, escolha uma repetição ou selecione datas na criação. Cada ocorrência é independente. As tarefas também são guardadas neste navegador.</p>
       <h3>Google Agenda e notificações</h3><p>Conecte a mesma conta Google em cada aparelho para carregar e atualizar as mesmas tarefas. A configuração inicial do Google Cloud deve autorizar o endereço do site e também o endereço local, se você usar os dois.</p>
-      <p>Enquanto estiver aberto e conectado, o aplicativo sincroniza tarefas com sua agenda principal. Se estiver desconectado, guarda as alterações neste navegador até você se conectar. A conexão expira e pode ser necessário entrar de novo. Se houver alterações simultâneas, o aplicativo preserva uma cópia.</p>
+      <p>Enquanto estiver aberto e conectado, o aplicativo sincroniza tarefas com sua agenda principal. A sessão desta aba continua ao atualizar a página, até o acesso do Google expirar ou você fechar a aba. Se for preciso reconectar, toque no botão do Google. As alterações feitas sem conexão ficam guardadas neste navegador. Se houver alterações simultâneas, o aplicativo preserva uma cópia.</p>
+      <p>Os selinhos por atividade contam apenas tarefas concluídas e são calculados neste navegador a partir das suas tarefas. Toque em um selinho para ver o critério.</p>
       <p>Gerencie as tarefas no Meu Ano para manter datas, conclusão e lembretes consistentes entre aparelhos. Em tarefas com horário, escolha quando receber o aviso. Sem horário, vale a configuração da Google Agenda para eventos de dia inteiro. O lembrete ocorre na antecedência escolhida.</p>
       <p>No Android, use a mesma conta, deixe a agenda visível e sincronizada e autorize as notificações do Google Agenda nas configurações do celular.</p>
       <h3>Cópia de segurança</h3><p>Use o menu <strong>··· → Baixar cópia de segurança</strong> periodicamente. Limpar os dados do navegador pode apagar alterações ainda não sincronizadas. Na restauração, tarefas com o mesmo identificador são atualizadas.</p>

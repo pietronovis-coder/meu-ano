@@ -4,6 +4,7 @@
   const STORAGE_KEY = "meu-ano-dados-v1";
   const CLIENT_KEY = "meu-ano-google-cliente-v1";
   const ACCOUNT_KEY = "meu-ano-google-conta-v1";
+  const SESSION_KEY = "meu-ano-google-sessao-v1";
   const THEME_KEY = "meu-ano-tema-v1";
   const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned";
   const GOOGLE_EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
@@ -68,6 +69,31 @@
 
   function getLinkedEmail() {
     try { return localStorage.getItem(ACCOUNT_KEY) || ""; } catch (_) { return ""; }
+  }
+
+  // A sessão fica apenas nesta aba e nunca dura mais que o acesso concedido pelo Google.
+  function clearGoogleSession() {
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (_) {}
+  }
+
+  function saveGoogleSession(token, expiresAt, clientId, email) {
+    try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token, expiresAt, clientId, email })); } catch (_) {}
+  }
+
+  function restoreGoogleSession() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
+      if (saved && typeof saved.token === "string" && saved.token &&
+          Number.isFinite(saved.expiresAt) && saved.expiresAt > Date.now() + 15000 &&
+          saved.clientId === getClientId() && saved.email && saved.email === getLinkedEmail()) {
+        accessToken = saved.token;
+        tokenExpiresAt = saved.expiresAt;
+        everConnected = true;
+        return true;
+      }
+    } catch (_) {}
+    clearGoogleSession();
+    return false;
   }
 
   function setTheme(theme, save) {
@@ -272,6 +298,62 @@
     return Math.floor(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86400000);
   }
 
+  function activityInfo(title) {
+    const original = String(title || "").trim().replace(/\s+/g, " ");
+    const normalized = original.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if (!normalized) return null;
+    if (/\bescov\w*\b/.test(normalized) && /\bdent\w*\b/.test(normalized)) {
+      return { key: "escovacao", label: "Escovação dos dentes", icon: "🪥", names: ["Escova equipada", "Patrulha da escova", "Mestre dos dentes"] };
+    }
+    if (/\bbanho\b/.test(normalized)) {
+      return { key: "banho", label: "Banho", icon: "🦆", names: ["Modo banho", "Patinho de banho", "Capitão do chuveiro"] };
+    }
+    if (/\blouca\b/.test(normalized) || /\blavar\b.*\bpratos?\b/.test(normalized)) {
+      return { key: "louca", label: "Louça", icon: "🧽", names: ["Prato limpo", "Rei da esponja", "Mestre da pia"] };
+    }
+    return { key: "titulo:" + normalized, label: original, icon: "📌", names: null };
+  }
+
+  function activityAchievements(tasks) {
+    const groups = new Map();
+    for (const task of tasks) {
+      const info = activityInfo(task.title);
+      if (!info) continue;
+      if (!groups.has(info.key)) groups.set(info.key, Object.assign(info, { total: 0, completed: 0 }));
+      const group = groups.get(info.key);
+      group.total++;
+      if (task.completed) group.completed++;
+    }
+    const frequent = Array.from(groups.values())
+      .filter((group) => group.total >= 2 || group.completed > 0)
+      .sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, "pt-BR"))
+      .slice(0, 6);
+    return frequent.flatMap((group) => [1, 5, 15].map((target, index) => ({
+      icon: group.icon,
+      name: group.names ? group.names[index] : group.label + " · " + target,
+      detail: group.label + ": " + target + (target === 1 ? " tarefa concluída" : " tarefas concluídas"),
+      count: group.completed,
+      target: target
+    })));
+  }
+
+  function renderBadges(container, badges) {
+    container.replaceChildren();
+    for (const badge of badges) {
+      const earned = badge.count >= badge.target;
+      const progress = Math.min(badge.count, badge.target) + "/" + badge.target;
+      const status = earned ? "conquistado" : "ainda bloqueado";
+      const description = badge.name + ": " + badge.detail + ". " + progress + ", " + status;
+      const item = node("button", "badge" + (earned ? " unlocked" : ""));
+      item.type = "button";
+      item.title = description;
+      item.setAttribute("aria-label", description);
+      item.addEventListener("click", () => notify(description));
+      item.append(node("span", "badge-icon", badge.icon), node("span", "badge-name", badge.name), node("small", "badge-progress", progress));
+      container.appendChild(item);
+    }
+  }
+
   function renderProgress() {
     const completed = state.tasks.filter((task) => task.completed);
     const xp = completed.length * 10;
@@ -293,13 +375,14 @@
     const today = ordinal(dateKey(new Date()));
     const streak = days.length && days[days.length - 1] >= today - 1 ? run : 0;
     const badges = [
-      { icon: "🌱", name: "1 tarefa", detail: "1 tarefa concluída", earned: completed.length >= 1 },
-      { icon: "☕", name: "5 tarefas", detail: "5 tarefas concluídas", earned: completed.length >= 5 },
-      { icon: "🚀", name: "15 tarefas", detail: "15 tarefas concluídas", earned: completed.length >= 15 },
-      { icon: "🏆", name: "50 tarefas", detail: "50 tarefas concluídas", earned: completed.length >= 50 },
-      { icon: "🍪", name: "3 no dia", detail: "3 tarefas concluídas no mesmo dia", earned: Array.from(dateCounts.values()).some((count) => count >= 3) },
-      { icon: "🔥", name: "3 dias", detail: "Tarefas concluídas em 3 dias seguidos", earned: longest >= 3 }
+      { icon: "🌱", name: "1 tarefa", detail: "1 tarefa concluída", count: completed.length, target: 1 },
+      { icon: "☕", name: "5 tarefas", detail: "5 tarefas concluídas", count: completed.length, target: 5 },
+      { icon: "🚀", name: "15 tarefas", detail: "15 tarefas concluídas", count: completed.length, target: 15 },
+      { icon: "🏆", name: "50 tarefas", detail: "50 tarefas concluídas", count: completed.length, target: 50 },
+      { icon: "🍪", name: "3 no dia", detail: "3 tarefas concluídas no mesmo dia", count: Math.max(0, ...dateCounts.values()), target: 3 },
+      { icon: "🔥", name: "3 dias", detail: "Tarefas concluídas em 3 dias seguidos", count: longest, target: 3 }
     ];
+    const activityBadges = activityAchievements(state.tasks);
     $("levelNumber").textContent = String(level);
     $("levelLabel").textContent = "Progresso do nível";
     $("xpLabel").textContent = levelProgress + " de 50 pontos para o próximo nível";
@@ -307,16 +390,11 @@
     $("levelCircle").style.setProperty("--progress", (levelProgress / 50 * 100) + "%");
     $("completedCount").textContent = String(completed.length);
     $("streakCount").textContent = String(streak);
-    $("badgesCount").textContent = badges.filter((badge) => badge.earned).length + "/" + badges.length;
-    const container = $("badges");
-    container.replaceChildren();
-    for (const badge of badges) {
-      const item = node("div", "badge" + (badge.earned ? " unlocked" : ""));
-      item.title = badge.detail + (badge.earned ? " — conquistado" : " — ainda bloqueado");
-      item.setAttribute("aria-label", badge.name + ": " + badge.detail + (badge.earned ? ", conquistado" : ", ainda bloqueado"));
-      item.append(node("span", "badge-icon", badge.icon), node("span", "", badge.name));
-      container.appendChild(item);
-    }
+    const allBadges = badges.concat(activityBadges);
+    $("badgesCount").textContent = allBadges.filter((badge) => badge.count >= badge.target).length + "/" + allBadges.length;
+    renderBadges($("badges"), badges);
+    $("activitySection").hidden = !activityBadges.length;
+    renderBadges($("activityBadges"), activityBadges);
   }
 
   function openTask(id) {
@@ -502,6 +580,7 @@
     if (accessToken && Date.now() >= tokenExpiresAt - 15000) {
       accessToken = null;
       tokenExpiresAt = 0;
+      clearGoogleSession();
       syncError = "A conexão expirou. Clique para conectar novamente.";
     }
     return accessToken;
@@ -545,10 +624,12 @@
     const client = window.google.accounts.oauth2.initTokenClient({
       client_id: clientId,
       scope: GOOGLE_SCOPE,
+      login_hint: getLinkedEmail() || undefined,
       callback: async (response) => {
         if (!response || response.error || !response.access_token || !window.google.accounts.oauth2.hasGrantedAllScopes(response, GOOGLE_CALENDAR_SCOPE, GOOGLE_EMAIL_SCOPE)) {
           syncError = "A autorização não foi concluída. Verifique as permissões e tente novamente.";
           renderGoogleStatus();
+          notify(syncError);
           return;
         }
         let email;
@@ -562,16 +643,19 @@
           if (linked && linked !== email) {
             syncError = "A conta selecionada é diferente da conta vinculada (" + linked + "). Entre com a conta correta ou altere a conta vinculada.";
             renderGoogleStatus();
+            notify(syncError);
             return;
           }
           localStorage.setItem(ACCOUNT_KEY, email);
         } catch (error) {
           syncError = "Não foi possível verificar a conta Google. Verifique a internet e tente novamente.";
           renderGoogleStatus();
+          notify(syncError);
           return;
         }
         accessToken = response.access_token;
         tokenExpiresAt = Date.now() + (Number(response.expires_in) || 3600) * 1000;
+        saveGoogleSession(accessToken, tokenExpiresAt, clientId, email);
         everConnected = true;
         syncError = "";
         retryAttempts = 0;
@@ -583,6 +667,7 @@
       error_callback: () => {
         syncError = "A janela de acesso foi fechada ou bloqueada. Tente conectar novamente.";
         renderGoogleStatus();
+        notify(syncError);
       }
     });
     client.requestAccessToken({ prompt: "" });
@@ -862,6 +947,7 @@
       if (error.status === 401) {
         accessToken = null;
         tokenExpiresAt = 0;
+        clearGoogleSession();
         syncError = "A conexão expirou. Clique para conectar novamente.";
       } else if (!navigator.onLine) {
         syncError = "Sem internet. Suas alterações estão guardadas para envio.";
@@ -1010,13 +1096,25 @@
   $("todayButton").addEventListener("click", () => { selectedDate = dateKey(new Date()); render(); });
   $("yearViewButton").addEventListener("click", () => { view = "year"; render(); });
   $("monthViewButton").addEventListener("click", () => { view = "month"; render(); });
-  $("googleButton").addEventListener("click", () => { $("clientId").value = getClientId(); renderGoogleStatus(); $("googleDialog").showModal(); });
+  $("googleButton").addEventListener("click", () => {
+    $("clientId").value = getClientId();
+    renderGoogleStatus();
+    const googleReady = window.google && window.google.accounts && window.google.accounts.oauth2;
+    const canReconnectDirectly = !syncError || syncError.startsWith("A conexão expirou");
+    if (!activeToken() && canReconnectDirectly && getClientId() && getLinkedEmail() && googleReady &&
+        (location.protocol === "https:" || (location.protocol === "http:" && ["localhost", "127.0.0.1"].includes(location.hostname)))) {
+      connectGoogle();
+    } else {
+      $("googleDialog").showModal();
+    }
+  });
   $("connectButton").addEventListener("click", connectGoogle);
   $("disconnectButton").addEventListener("click", () => {
     clearTimeout(syncRetryTimer);
     syncRetryTimer = null;
     accessToken = null;
     tokenExpiresAt = 0;
+    clearGoogleSession();
     syncError = "";
     render();
     $("googleDialog").close();
@@ -1033,6 +1131,7 @@
     try { localStorage.removeItem(ACCOUNT_KEY); } catch (_) { notify("Não foi possível alterar a conta vinculada."); return; }
     accessToken = null;
     tokenExpiresAt = 0;
+    clearGoogleSession();
     syncError = "";
     everConnected = false;
     render();
@@ -1055,5 +1154,7 @@
   setInterval(renderGoogleStatus, 15000);
   setInterval(() => { if (document.visibilityState === "visible" && activeToken()) syncNow(); }, 60000);
   initTheme();
+  const restoredSession = restoreGoogleSession();
   render();
+  if (restoredSession) syncNow();
 }());

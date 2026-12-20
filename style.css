@@ -92,3 +92,13 @@ html[data-theme=dark] .dialog .repeat-days label{border-color:#3b5940;background
 html[data-theme=dark] .date-chip{border-color:#476b4c;background:#29402e;color:#c1dfc4}
 html[data-theme=dark] .date-chip:hover{background:#3b5b41}
 html[data-theme=dark] .task-synced{color:#a3cba8}
+
+/* Os selinhos podem ser consultados por toque, mouse ou teclado. */
+.badge{appearance:none;border:0;background:transparent;color:inherit;cursor:pointer;padding:3px 2px;border-radius:9px}
+.badge:focus-visible{outline:2px solid #6b9b73;outline-offset:2px}
+.badge .badge-name{display:block;overflow-wrap:anywhere;white-space:normal;color:#829783;font-size:10px;line-height:1.2}
+.badge.unlocked .badge-name{color:#617c65;font-weight:700}
+.badge .badge-progress{display:block;margin-top:3px;color:#91a393;font-size:10px}
+.badge-note{margin:7px 0 0;color:#8da090;font-size:10px;line-height:1.4}
+html[data-theme=dark] .badge .badge-name,html[data-theme=dark] .badge .badge-progress,html[data-theme=dark] .badge-note{color:#a7bbaa}
+html[data-theme=dark] .badge.unlocked .badge-name{color:#c0d9c1}
