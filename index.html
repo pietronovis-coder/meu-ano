@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Meu Ano — calendário de tarefas</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#inicio" aria-label="Meu Ano, início">
+        <span class="brand-mark" aria-hidden="true">✳</span>
+        <span>meu<span class="brand-light">ano</span><small>gerenciador de tarefas</small></span>
+      </a>
+      <div class="top-actions">
+        <button id="themeButton" class="button button-soft theme-button" type="button" aria-label="Ativar modo escuro"><span id="themeIcon" aria-hidden="true">☾</span><span id="themeText">Modo escuro</span></button>
+        <button id="googleButton" class="button button-soft google-status" type="button"><span class="status-dot"></span><span id="googleButtonText">Conectar Google Agenda</span></button>
+        <details class="menu" id="moreMenu">
+          <summary class="button button-icon" aria-label="Mais opções" title="Mais opções">···</summary>
+          <div class="menu-popover">
+            <button id="helpButton" type="button">Como usar e conectar</button>
+            <button id="backupButton" type="button">Baixar cópia de segurança</button>
+            <button id="restoreButton" type="button">Restaurar cópia de segurança</button>
+            <button id="exportCalendarButton" type="button">Exportar ano para agenda (.ics)</button>
+          </div>
+        </details>
+        <input id="restoreInput" type="file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+  </header>
+
+  <main id="inicio" class="page">
+    <section class="intro">
+      <div>
+        <p class="eyebrow">GERENCIAMENTO DE TAREFAS</p>
+        <h1>Calendário de tarefas</h1>
+        <p class="intro-copy">Organize suas tarefas e acompanhe seu progresso.</p>
+      </div>
+      <button id="newTaskTop" class="button button-primary" type="button"><span class="plus">+</span> Nova tarefa</button>
+    </section>
+
+    <div class="workspace">
+      <section class="calendar-panel surface" aria-label="Calendário">
+        <div class="calendar-toolbar">
+          <div class="calendar-heading">
+            <span class="section-kicker">SEU CALENDÁRIO</span>
+            <div class="calendar-nav">
+              <button class="nav-arrow" id="previousPeriod" type="button" aria-label="Período anterior">‹</button>
+              <h2 id="periodTitle"></h2>
+              <button class="nav-arrow" id="nextPeriod" type="button" aria-label="Próximo período">›</button>
+              <button id="todayButton" class="today-button" type="button">Hoje</button>
+            </div>
+          </div>
+          <div class="view-switch" role="group" aria-label="Visualização do calendário">
+            <button id="monthViewButton" type="button" aria-pressed="true">Mês</button>
+            <button id="yearViewButton" type="button" aria-pressed="false">Ano</button>
+          </div>
+        </div>
+        <div class="calendar-summary"><span><i class="legend-dot"></i> Dias com tarefas</span><span id="yearSummary"></span></div>
+        <div id="calendar" class="year-grid"></div>
+      </section>
+
+      <aside class="sidebar">
+        <section class="day-panel surface" id="dayPanel" aria-label="Tarefas do dia selecionado">
+          <div class="side-heading"><span class="section-kicker">TAREFAS DO DIA</span><span class="side-spark">◷</span></div>
+          <div class="day-title"><div><h2 id="selectedDateTitle"></h2><p id="selectedWeekday"></p></div><span id="dayCount" class="day-count"></span></div>
+          <div id="dayTasks" class="tasks"></div>
+          <button id="newTaskDay" type="button" class="add-task-button"><span>+</span> Adicionar tarefa</button>
+        </section>
+
+        <section class="progress-panel surface" aria-label="Seu progresso">
+          <div class="progress-heading"><div><span class="section-kicker">ACOMPANHAMENTO</span><h2>Progresso</h2></div><span class="progress-star">◌</span></div>
+          <div class="level-card"><div id="levelCircle" class="level-circle"><div><small>NÍVEL</small><strong id="levelNumber">1</strong></div></div><div class="level-info"><strong id="levelLabel">Progresso do nível</strong><p id="xpLabel">0 de 50 pontos</p><div class="progress-track"><span id="xpBar"></span></div></div></div>
+          <div class="progress-metrics"><div><strong id="completedCount">0</strong><span>tarefas feitas</span></div><div><strong id="streakCount">0</strong><span>dias seguidos</span></div><div><strong id="badgesCount">0/6</strong><span>selinhos</span></div></div>
+          <div class="badges-heading"><span>SEUS SELINHOS</span><span>✧</span></div>
+          <div id="badges" class="badges"></div>
+          <p class="progress-note">10 pontos por tarefa concluída. 50 pontos por nível.</p>
+        </section>
+      </aside>
+    </div>
+    <footer class="footer"><span>Gerenciador de tarefas</span><button id="footerHelp" type="button">Ajuda</button></footer>
+  </main>
+
+  <dialog id="taskDialog" class="dialog">
+    <form id="taskForm" method="dialog">
+      <div class="dialog-heading"><div><p class="section-kicker">CADASTRO DE TAREFA</p><h2 id="taskDialogTitle">Nova tarefa</h2></div><button type="button" class="close-button" data-close="taskDialog" aria-label="Fechar">×</button></div>
+      <p class="dialog-copy">Defina uma data e, se necessário, um horário e anotações.</p>
+      <label for="taskTitle">Descrição da tarefa</label>
+      <input id="taskTitle" name="title" maxlength="120" placeholder="Digite a tarefa" required autocomplete="off">
+      <div class="form-row"><div><label for="taskDate">Dia</label><input id="taskDate" name="date" type="date" min="1900-01-01" max="2100-12-31" required></div><div><label for="taskTime">Horário <span class="optional">opcional</span></label><input id="taskTime" name="time" type="time"></div></div>
+      <div id="reminderOptions" hidden>
+        <label for="taskReminder">Aviso na Google Agenda</label>
+        <select id="taskReminder" name="reminder" aria-describedby="reminderHint">
+          <option value="0">No horário da tarefa</option>
+          <option value="5">5 minutos antes</option>
+          <option value="10">10 minutos antes</option>
+          <option value="15">15 minutos antes</option>
+          <option value="30">30 minutos antes</option>
+          <option value="60">1 hora antes</option>
+          <option value="1440">1 dia antes</option>
+          <option value="calendar">Usar o padrão da Google Agenda</option>
+          <option value="none">Sem aviso</option>
+        </select>
+        <p class="form-hint" id="reminderHint">O aviso ocorrerá na antecedência escolhida, se esse horário ainda não tiver passado.</p>
+      </div>
+      <p class="form-hint" id="allDayReminderHint">Sem horário, a Google Agenda usa as notificações configuradas para eventos de dia inteiro.</p>
+      <div id="repeatSection">
+        <label for="taskRepeat">Repetir tarefa</label>
+        <select id="taskRepeat" name="repeat">
+          <option value="none">Não repetir</option>
+          <option value="daily">Todos os dias</option>
+          <option value="weekdays">Dias úteis (segunda a sexta)</option>
+          <option value="weekly">Toda semana</option>
+          <option value="custom">Dias específicos da semana</option>
+          <option value="selected">Datas escolhidas</option>
+        </select>
+        <div id="repeatRange" hidden>
+          <label for="taskRepeatUntil">Repetir até</label>
+          <input id="taskRepeatUntil" type="date" min="1900-01-01" max="2100-12-31">
+        </div>
+        <fieldset id="repeatWeekdays" class="repeat-days" hidden>
+          <legend>Dias da semana</legend>
+          <label><input type="checkbox" value="0">Dom</label><label><input type="checkbox" value="1">Seg</label><label><input type="checkbox" value="2">Ter</label><label><input type="checkbox" value="3">Qua</label><label><input type="checkbox" value="4">Qui</label><label><input type="checkbox" value="5">Sex</label><label><input type="checkbox" value="6">Sáb</label>
+        </fieldset>
+        <div id="selectedDatesSection" hidden>
+          <label for="extraDate">Adicionar outra data</label>
+          <div class="extra-date-row"><input id="extraDate" type="date" min="1900-01-01" max="2100-12-31"><button id="addExtraDate" class="button button-soft" type="button">Adicionar</button></div>
+          <div id="extraDatesList" class="extra-dates"></div>
+          <p class="form-hint">A data inicial também será incluída.</p>
+        </div>
+        <p id="repeatHint" class="form-hint" hidden>Cada ocorrência será uma tarefa independente. Limite de 366 datas por criação.</p>
+      </div>
+      <label for="taskNotes">Anotações <span class="optional">opcional</span></label>
+      <textarea id="taskNotes" name="notes" maxlength="1000" rows="3" placeholder="Adicione observações"></textarea>
+      <p class="form-hint">Com a Google Agenda conectada, a tarefa também será enviada para lá automaticamente.</p>
+      <div class="dialog-actions"><button type="button" class="button button-plain" data-close="taskDialog">Cancelar</button><button type="submit" class="button button-primary">Salvar tarefa</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="googleDialog" class="dialog">
+    <div class="dialog-heading"><div><p class="section-kicker">SINCRONIZAÇÃO</p><h2>Conectar Google Agenda</h2></div><button type="button" class="close-button" data-close="googleDialog" aria-label="Fechar">×</button></div>
+    <p class="dialog-copy">Conecte a mesma conta no computador e no celular para sincronizar suas tarefas enquanto o aplicativo estiver aberto. Os avisos são enviados pela Google Agenda.</p>
+    <div class="notice"><strong>Configuração inicial</strong><br>Crie um identificador gratuito no Google. O passo a passo está em <button id="googleHelpLink" class="text-button" type="button">Como usar e conectar</button>.</div>
+    <p class="form-hint">Origem para autorizar no Google Cloud: <strong id="siteOrigin"></strong></p>
+    <label for="clientId">ID do cliente Google</label>
+    <input id="clientId" autocomplete="off" spellcheck="false" placeholder="...apps.googleusercontent.com">
+    <p class="form-hint" id="googleDialogStatus">O acesso é para sua agenda principal. Sua senha nunca é digitada neste aplicativo.</p>
+    <button id="changeAccountButton" class="text-button account-button" type="button" hidden>Alterar conta vinculada</button>
+    <div class="dialog-actions"><button id="disconnectButton" type="button" class="button button-plain" hidden>Desconectar</button><button type="button" class="button button-plain" data-close="googleDialog">Agora não</button><button id="connectButton" type="button" class="button button-primary">Conectar com Google</button></div>
+  </dialog>
+
+  <dialog id="helpDialog" class="dialog dialog-wide">
+    <div class="dialog-heading"><div><p class="section-kicker">AJUDA</p><h2>Como usar</h2></div><button type="button" class="close-button" data-close="helpDialog" aria-label="Fechar">×</button></div>
+    <div class="help-content">
+      <h3>Seu calendário</h3><p>O aplicativo abre no mês atual; o botão Ano mostra os 12 meses. Escolha um dia e crie suas tarefas. Para criar em vários dias, escolha uma repetição ou selecione datas na criação. Cada ocorrência é independente. As tarefas também são guardadas neste navegador.</p>
+      <h3>Google Agenda e notificações</h3><p>Conecte a mesma conta Google em cada aparelho para carregar e atualizar as mesmas tarefas. A configuração inicial do Google Cloud deve autorizar o endereço do site e também o endereço local, se você usar os dois.</p>
+      <p>Enquanto estiver aberto e conectado, o aplicativo sincroniza tarefas com sua agenda principal. Se estiver desconectado, guarda as alterações neste navegador até você se conectar. A conexão expira e pode ser necessário entrar de novo. Se houver alterações simultâneas, o aplicativo preserva uma cópia.</p>
+      <p>Gerencie as tarefas no Meu Ano para manter datas, conclusão e lembretes consistentes entre aparelhos. Em tarefas com horário, escolha quando receber o aviso. Sem horário, vale a configuração da Google Agenda para eventos de dia inteiro. O lembrete ocorre na antecedência escolhida.</p>
+      <p>No Android, use a mesma conta, deixe a agenda visível e sincronizada e autorize as notificações do Google Agenda nas configurações do celular.</p>
+      <h3>Cópia de segurança</h3><p>Use o menu <strong>··· → Baixar cópia de segurança</strong> periodicamente. Limpar os dados do navegador pode apagar alterações ainda não sincronizadas. Na restauração, tarefas com o mesmo identificador são atualizadas.</p>
+    </div>
+    <div class="dialog-actions"><button type="button" class="button button-primary" data-close="helpDialog">Entendi</button></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
