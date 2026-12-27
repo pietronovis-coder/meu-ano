@@ -1,7 +1,16 @@
 (function () {
   "use strict";
 
+  // Um HTML antigo em cache pode carregar o JavaScript novo após a publicação.
+  if (!window.MeuAnoCore || !document.getElementById("plansSection")) {
+    const updated = new URL(location.href);
+    if (updated.searchParams.get("meuano_v") !== "2") { updated.searchParams.set("meuano_v", "2"); location.replace(updated.href); }
+    else console.error("Não foi possível carregar os arquivos atualizados do Meu Ano.");
+    return;
+  }
+
   const STORAGE_KEY = "meu-ano-dados-v1";
+  const FEATURE_KEY = "meu-ano-planos-recompensas-v1";
   const CLIENT_KEY = "meu-ano-google-cliente-v1";
   const ACCOUNT_KEY = "meu-ano-google-conta-v1";
   const SESSION_KEY = "meu-ano-google-sessao-v1";
@@ -10,6 +19,7 @@
   const GOOGLE_EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
   const GOOGLE_SCOPE = GOOGLE_CALENDAR_SCOPE + " " + GOOGLE_EMAIL_SCOPE;
   const GOOGLE_API = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+  const Core = window.MeuAnoCore;
   const REMINDER_VALUES = ["0", "5", "10", "15", "30", "60", "1440", "calendar", "none"];
   const MAX_OCCURRENCES = 366;
   const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
@@ -20,6 +30,15 @@
   let selectedDate = dateKey(new Date());
   let view = "month";
   let editingId = null;
+  let editingTaskSnapshot = null;
+  let editingPlanId = null;
+  let editingPlanSnapshot = null;
+  let addingPlanId = null;
+  let completingTaskId = null;
+  let completingTaskSnapshot = null;
+  let reorganizingPlanId = null;
+  let reorganizationPreview = null;
+  let alertAudioContext = null;
   let extraDates = [];
   let accessToken = null;
   let tokenExpiresAt = 0;
@@ -30,18 +49,43 @@
   let everConnected = false;
   let toastTimer = null;
 
+  function migrateState(saved) {
+    if (!saved || !Array.isArray(saved.tasks) || !Array.isArray(saved.pendingDeletes)) throw new Error("Dados inválidos");
+    if (saved.plans === undefined) saved.plans = [];
+    if (saved.rewardOps === undefined) saved.rewardOps = [];
+    if (saved.settings === undefined) saved.settings = { alertVolume: 50, alertMuted: false };
+    if (!Array.isArray(saved.plans) || !Array.isArray(saved.rewardOps) || !saved.settings || typeof saved.settings !== "object") throw new Error("Dados de planos ou recompensas inválidos");
+    if (!Number.isFinite(saved.settings.alertVolume)) saved.settings.alertVolume = 50;
+    if (typeof saved.settings.alertMuted !== "boolean") saved.settings.alertMuted = false;
+    return saved;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { tasks: [], pendingDeletes: [] };
-      const saved = JSON.parse(raw);
-      if (!saved || !Array.isArray(saved.tasks) || !Array.isArray(saved.pendingDeletes)) throw new Error("Dados inválidos");
-      return saved;
+      const saved = raw ? JSON.parse(raw) : { tasks: [], pendingDeletes: [] };
+      const extraRaw = localStorage.getItem(FEATURE_KEY);
+      if (extraRaw) {
+        const extra = JSON.parse(extraRaw);
+        if (!extra || !Array.isArray(extra.plans) || !Array.isArray(extra.rewardOps) || !extra.settings || !extra.taskExtras || !Array.isArray(extra.unsyncedTasks)) throw new Error("Dados adicionais inválidos");
+        saved.plans = extra.plans; saved.rewardOps = extra.rewardOps; saved.settings = extra.settings;
+        const fields = ["planId", "durationMinutes", "actualMinutes", "category", "missed", "penaltyKey"];
+        for (const task of saved.tasks || []) {
+          const shadow = extra.taskExtras[task.id];
+          if (!shadow) continue;
+          for (const field of fields) if (!Object.prototype.hasOwnProperty.call(task, field) && Object.prototype.hasOwnProperty.call(shadow, field)) task[field] = shadow[field];
+          if (task.completed) task.missed = false;
+        }
+        const ids = new Set((saved.tasks || []).map((task) => task.id));
+        const pendingDeletes = new Set((saved.pendingDeletes || []).map((item) => typeof item === "string" ? item : item && item.id));
+        for (const task of extra.unsyncedTasks) if (task && task.dirty && !ids.has(task.id) && !pendingDeletes.has(task.id)) { saved.tasks.push(task); ids.add(task.id); }
+      }
+      return migrateState(saved);
     } catch (error) {
       console.error(error);
       storageDamaged = true;
       setTimeout(() => notify("Não foi possível ler os dados locais. Não limpe o navegador; tente restaurar uma cópia."), 200);
-      return { tasks: [], pendingDeletes: [] };
+      return migrateState({ tasks: [], pendingDeletes: [] });
     }
   }
 
@@ -52,12 +96,27 @@
     }
     const next = JSON.parse(JSON.stringify(state));
     fn(next);
+    const taskExtras = {};
+    for (const task of next.tasks) {
+      const fields = {};
+      for (const field of ["planId", "durationMinutes", "actualMinutes", "category", "missed", "penaltyKey"]) if (Object.prototype.hasOwnProperty.call(task, field)) fields[field] = task[field];
+      if (Object.keys(fields).length) taskExtras[task.id] = fields;
+    }
+    const extra = { plans: next.plans, rewardOps: next.rewardOps, settings: next.settings, taskExtras, unsyncedTasks: next.tasks.filter((task) => task.dirty) };
+    let previousMain, previousExtra;
     try {
+      previousMain = localStorage.getItem(STORAGE_KEY);
+      previousExtra = localStorage.getItem(FEATURE_KEY);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(FEATURE_KEY, JSON.stringify(extra));
       state = next;
       return true;
     } catch (error) {
       console.error(error);
+      try {
+        if (previousMain === null) localStorage.removeItem(STORAGE_KEY); else if (previousMain !== undefined) localStorage.setItem(STORAGE_KEY, previousMain);
+        if (previousExtra === null) localStorage.removeItem(FEATURE_KEY); else if (previousExtra !== undefined) localStorage.setItem(FEATURE_KEY, previousExtra);
+      } catch (_) { storageDamaged = true; }
       notify("Não foi possível salvar no navegador. Verifique o espaço disponível.");
       return false;
     }
@@ -144,6 +203,8 @@
     return "ma" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
+  function newRecordId(prefix) { return prefix + newId().slice(2); }
+
   function node(tag, className, text) {
     const element = document.createElement(tag);
     if (className) element.className = className;
@@ -175,6 +236,8 @@
     renderCalendar();
     renderDay();
     renderProgress();
+    renderPlans();
+    renderRewards();
     renderGoogleStatus();
   }
 
@@ -187,8 +250,9 @@
     const periodTasks = state.tasks.filter((task) => task.date.startsWith(periodPrefix));
     const done = periodTasks.filter((task) => task.completed).length;
     $("periodTitle").textContent = view === "year" ? String(year) : MONTHS[month].charAt(0).toUpperCase() + MONTHS[month].slice(1) + " " + year;
-    const pending = periodTasks.length - done;
-    $("yearSummary").textContent = periodTasks.length ? pending + (pending === 1 ? " pendente" : " pendentes") + " · " + done + (done === 1 ? " concluída" : " concluídas") + (view === "month" ? " neste mês" : " em " + year) : (view === "month" ? "Nenhuma tarefa neste mês" : "Nenhuma tarefa neste ano");
+    const missed = periodTasks.filter((task) => !task.completed && task.missed).length;
+    const pending = periodTasks.length - done - missed;
+    $("yearSummary").textContent = periodTasks.length ? pending + (pending === 1 ? " pendente" : " pendentes") + " · " + done + (done === 1 ? " concluída" : " concluídas") + (missed ? " · " + missed + (missed === 1 ? " não cumprida" : " não cumpridas") : "") + (view === "month" ? " neste mês" : " em " + year) : (view === "month" ? "Nenhuma tarefa neste mês" : "Nenhuma tarefa neste ano");
     $("yearViewButton").setAttribute("aria-pressed", String(view === "year"));
     $("monthViewButton").setAttribute("aria-pressed", String(view === "month"));
     const calendar = $("calendar");
@@ -237,7 +301,7 @@
       button.setAttribute("aria-pressed", String(key === selectedDate));
       if (expanded) {
         button.appendChild(node("span", "month-date", String(day)));
-        for (const task of tasks.slice(0, 2)) button.appendChild(node("span", "month-task" + (task.completed ? " done" : ""), (task.time ? task.time + " " : "") + task.title));
+        for (const task of tasks.slice(0, 2)) button.appendChild(node("span", "month-task" + (task.completed ? " done" : task.missed ? " missed" : ""), (task.time ? task.time + " " : "") + task.title));
         if (tasks.length > 2) button.appendChild(node("span", "month-more", "+" + (tasks.length - 2)));
       } else {
         button.textContent = String(day);
@@ -268,7 +332,7 @@
       return;
     }
     for (const task of tasks) {
-      const item = node("article", "task-item" + (task.completed ? " done" : ""));
+      const item = node("article", "task-item" + (task.completed ? " done" : task.missed ? " missed" : ""));
       const check = node("input", "task-check");
       check.type = "checkbox";
       check.checked = task.completed;
@@ -277,6 +341,9 @@
       const main = node("div", "task-main");
       main.appendChild(node("span", "task-title", task.title));
       if (task.time || task.notes) main.appendChild(node("div", "task-meta", (task.time ? "◷ " + task.time : "") + (task.time && task.notes ? " · " : "") + (task.notes || "")));
+      const plan = task.planId && state.plans.find((entry) => entry.id === task.planId && !entry.deleted);
+      if (plan) main.appendChild(node("div", "task-meta", "Plano: " + plan.name + (task.durationMinutes ? " · " + task.durationMinutes + " min" : "")));
+      if (task.missed && !task.completed) main.appendChild(node("div", "task-meta", "Não cumprida"));
       const actions = node("div", "task-actions");
       const edit = node("button", "", "Editar");
       edit.type = "button";
@@ -285,6 +352,13 @@
       remove.type = "button";
       remove.addEventListener("click", () => deleteTask(task.id));
       actions.append(edit, remove);
+      if (!task.completed) {
+        const missed = node("button", "missed-action", task.missed ? "Reabrir" : "Não cumprida");
+        missed.type = "button";
+        missed.setAttribute("aria-label", (task.missed ? "Reabrir " : "Marcar como não cumprida: ") + task.title);
+        missed.addEventListener("click", () => task.missed ? reopenTask(task.id) : markTaskMissed(task.id));
+        actions.appendChild(missed);
+      }
       if (task.dirty) actions.appendChild(node("span", "task-pending", activeToken() ? "Aguardando envio" : "Aguardando conexão"));
       else if (getLinkedEmail()) actions.appendChild(node("span", "task-synced", "Enviada ao Google"));
       main.appendChild(actions);
@@ -383,6 +457,9 @@
       { icon: "🔥", name: "3 dias", detail: "Tarefas concluídas em 3 dias seguidos", count: longest, target: 3 }
     ];
     const activityBadges = activityAchievements(state.tasks);
+    const categoryBadges = Core.CATEGORIES.map((category) => ({ icon: category.icon, name: category.badge,
+      detail: "1 atividade concluída em " + category.label.toLowerCase(),
+      count: completed.filter((task) => Core.categoryFor(task) === category.id).length, target: 1 }));
     $("levelNumber").textContent = String(level);
     $("levelLabel").textContent = "Progresso do nível";
     $("xpLabel").textContent = levelProgress + " de 50 pontos para o próximo nível";
@@ -390,22 +467,242 @@
     $("levelCircle").style.setProperty("--progress", (levelProgress / 50 * 100) + "%");
     $("completedCount").textContent = String(completed.length);
     $("streakCount").textContent = String(streak);
-    const allBadges = badges.concat(activityBadges);
+    const allBadges = badges.concat(categoryBadges, activityBadges);
     $("badgesCount").textContent = allBadges.filter((badge) => badge.count >= badge.target).length + "/" + allBadges.length;
     renderBadges($("badges"), badges);
+    renderBadges($("categoryBadges"), categoryBadges);
     $("activitySection").hidden = !activityBadges.length;
     renderBadges($("activityBadges"), activityBadges);
   }
 
-  function openTask(id) {
+  function displayDate(value) {
+    return validDate(value) ? new Intl.DateTimeFormat("pt-BR").format(parseDate(value)) : "—";
+  }
+
+  function displayHours(minutes) {
+    const hours = Math.round(Number(minutes || 0) / 60 * 100) / 100;
+    return new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 }).format(hours) + " h";
+  }
+
+  function renderPlans() {
+    const container = $("plansList");
+    container.replaceChildren();
+    const plans = state.plans.filter((plan) => !plan.deleted).slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+    if (!plans.length) { container.appendChild(node("p", "plan-empty", "Nenhum plano cadastrado.")); return; }
+    const today = dateKey(new Date());
+    for (const plan of plans) {
+      const metrics = Core.planMetrics(plan, state.tasks, today);
+      const card = node("article", "plan-card");
+      card.appendChild(node("h3", "", plan.name));
+      if (plan.conflictOf) card.appendChild(node("p", "late-warning", "Cópia de alterações simultâneas. As atividades continuam vinculadas ao plano original."));
+      if (plan.description) card.appendChild(node("p", "", plan.description));
+      card.appendChild(node("p", "", "Conclusão prevista: " + displayDate(plan.endDate) + " · " + metrics.percent + "% concluído"));
+      const track = node("div", "progress-track plan-progress");
+      const bar = node("span"); bar.style.width = metrics.percent + "%"; track.appendChild(bar); card.appendChild(track);
+      const stats = node("div", "plan-stats");
+      for (const value of [metrics.completed + " concluídas", metrics.pending + " pendentes", metrics.missed + " não cumpridas"]) stats.appendChild(node("span", "plan-stat", value));
+      card.appendChild(stats);
+      card.appendChild(node("p", "", "Planejado: " + displayHours(metrics.plannedMinutes) + " · Estudado: " + displayHours(metrics.actualMinutes)));
+      if (metrics.unrecorded) card.appendChild(node("p", "", metrics.unrecorded + (metrics.unrecorded === 1 ? " atividade concluída sem tempo registrado." : " atividades concluídas sem tempo registrado.")));
+      card.appendChild(node("p", "", metrics.next ? "Próxima: " + displayDate(metrics.next.date) + (metrics.next.time ? " às " + metrics.next.time : "") + " · " + metrics.next.title : "Próxima atividade: nenhuma programada."));
+      const afterDeadline = state.tasks.some((task) => task.planId === plan.id && !task.completed && task.date > plan.endDate);
+      if (afterDeadline) card.appendChild(node("p", "late-warning", "Há atividades após a conclusão inicialmente prevista."));
+      const actions = node("div", "plan-actions");
+      for (const [label, handler] of [["Editar", () => openPlan(plan.id)], ["Adicionar etapa", () => openTask(null, plan.id)], ["Reorganizar", () => openReorganize(plan.id)], ["Excluir plano", () => deletePlan(plan.id)]]) {
+        const button = node("button", "button button-soft", label); button.type = "button"; button.addEventListener("click", handler); actions.appendChild(button);
+      }
+      card.appendChild(actions); container.appendChild(card);
+    }
+  }
+
+  function renderRewards() {
+    const ledger = Core.rewardLedger(state.rewardOps);
+    $("rewardBalance").textContent = String(ledger.balance);
+    if (document.activeElement !== $("rewardBalanceInput")) $("rewardBalanceInput").value = String(ledger.balance);
+    if (document.activeElement !== $("alertVolume")) $("alertVolume").value = String(state.settings.alertVolume);
+    $("alertVolumeLabel").textContent = state.settings.alertVolume + "%";
+    $("alertMuted").checked = state.settings.alertMuted;
+    const history = $("rewardHistory"); history.replaceChildren();
+    if (!ledger.penalties.length) { history.appendChild(node("p", "plan-empty", "Nenhuma penalidade registrada.")); return; }
+    for (const penalty of ledger.penalties) {
+      const time = new Date(Number(penalty.at));
+      const when = Number.isNaN(time.getTime()) ? "Data não informada" : new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(time);
+      history.appendChild(node("div", "reward-history-item", penalty.title + " · " + when + " · " + penalty.lost + (penalty.lost === 1 ? " recompensa descontada" : " recompensas descontadas") + " · saldo após: " + penalty.balanceAfter));
+    }
+  }
+
+  function nextOperationTime() {
+    return state.rewardOps.reduce((time, operation) => Math.max(time, Number(operation.at) + 1 || 0), Date.now());
+  }
+
+  function saveRewardBalance(event) {
+    event.preventDefault();
+    const target = Number($("rewardBalanceInput").value);
+    if (!Number.isInteger(target) || target < 0 || target > 1000000) { notify("Informe um saldo entre 0 e 1.000.000."); return; }
+    const delta = target - Core.rewardLedger(state.rewardOps).balance;
+    if (!delta) { notify("Saldo mantido."); return; }
+    const operation = { id: newRecordId("ra"), type: "adjustment", delta, at: nextOperationTime(), revision: 1, dirty: true };
+    if (!changeState((next) => next.rewardOps.push(operation))) return;
+    render(); notify("Saldo de recompensas atualizado."); syncNow();
+  }
+
+  function saveAudioSettings() {
+    const volume = Number($("alertVolume").value);
+    const muted = $("alertMuted").checked;
+    if (!changeState((next) => { next.settings.alertVolume = Math.max(0, Math.min(100, volume)); next.settings.alertMuted = muted; })) return;
+    $("alertVolumeLabel").textContent = state.settings.alertVolume + "%";
+  }
+
+  function openPlan(id) {
+    editingPlanId = id || null;
+    const plan = id ? state.plans.find((item) => item.id === id && !item.deleted) : null;
+    if (id && !plan) { notify("Este plano não está mais disponível."); return; }
+    editingPlanSnapshot = plan ? JSON.stringify(cleanRecord(plan, "plan")) : null;
+    const today = dateKey(new Date());
+    $("planDialogTitle").textContent = plan ? "Editar plano" : "Novo plano";
+    $("planName").value = plan ? plan.name : "";
+    $("planDescription").value = plan ? plan.description : "";
+    $("planCategory").value = plan ? plan.category : "estudos";
+    $("planStart").value = plan ? plan.startDate : today;
+    $("planEnd").value = plan ? plan.endDate : addDays(today, 41);
+    $("planDays").value = String(Core.dateOrdinal($("planEnd").value) - Core.dateOrdinal($("planStart").value) + 1);
+    $("planStartTime").value = plan ? plan.startTime : "19:00";
+    $("planHours").value = plan ? String(plan.dailyMinutes / 60) : "1";
+    $("planSession").value = plan ? String(plan.sessionMinutes) : "60";
+    const weekdays = plan ? plan.weekdays : [1, 2, 3, 4, 5];
+    document.querySelectorAll("#planWeekdays input").forEach((input) => { input.checked = weekdays.includes(Number(input.value)); });
+    $("planStages").value = plan ? plan.stages.join("\n") : "";
+    $("planStages").readOnly = Boolean(plan);
+    $("planFormHint").textContent = plan ? "As atividades existentes permanecem como estão. Use Adicionar etapa ou Reorganizar no plano para alterar o calendário." : "As sessões serão distribuídas igualmente entre as etapas e criadas no calendário.";
+    $("planFormError").textContent = "";
+    $("planDialog").showModal();
+    setTimeout(() => $("planName").focus(), 30);
+  }
+
+  function updatePlanDays() {
+    const start = Core.dateOrdinal($("planStart").value), end = Core.dateOrdinal($("planEnd").value);
+    if (Number.isFinite(start) && Number.isFinite(end) && end >= start) $("planDays").value = String(end - start + 1);
+  }
+
+  function updatePlanEnd() {
+    const start = Core.dateOrdinal($("planStart").value), days = Number($("planDays").value);
+    if (Number.isFinite(start) && Number.isInteger(days) && days >= 1 && start + days - 1 <= Core.dateOrdinal("2100-12-31")) $("planEnd").value = Core.fromOrdinal(start + days - 1);
+  }
+
+  function savePlan(event) {
+    event.preventDefault();
+    const previous = editingPlanId && state.plans.find((item) => item.id === editingPlanId && !item.deleted);
+    if (editingPlanId && !previous) { $("planFormError").textContent = "Este plano não está mais disponível."; return; }
+    if (previous && JSON.stringify(cleanRecord(previous, "plan")) !== editingPlanSnapshot) { $("planFormError").textContent = "O plano mudou em outro aparelho. Feche e abra a edição novamente para conferir os dados."; return; }
+    const plan = {
+      id: previous ? previous.id : newRecordId("pl"), name: $("planName").value.trim(), description: $("planDescription").value.trim(),
+      category: $("planCategory").value, startDate: $("planStart").value, endDate: $("planEnd").value,
+      startTime: $("planStartTime").value, dailyMinutes: Math.round(Number($("planHours").value) * 60), sessionMinutes: Number($("planSession").value),
+      weekdays: Array.from(document.querySelectorAll("#planWeekdays input:checked"), (input) => Number(input.value)),
+      stages: previous ? previous.stages.slice() : $("planStages").value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+      createdAt: previous ? previous.createdAt : Date.now(), revision: previous ? previous.revision + 1 : 1, dirty: true, deleted: false,
+      googleEtag: previous ? (previous.googleEtag || null) : null
+    };
+    let schedule = [];
+    try {
+      Core.validatePlan(plan);
+      recordEvent(plan);
+      if (!previous) schedule = Core.createSchedule(plan);
+    } catch (error) { $("planFormError").textContent = error.message; return; }
+    const tasks = schedule.map((slot) => ({ id: newId(), title: slot.title, date: slot.date, time: slot.time, reminder: "calendar", notes: "", category: plan.category, planId: plan.id,
+      durationMinutes: slot.durationMinutes, actualMinutes: null, missed: false, completed: false, completedAt: null, createdAt: Date.now(), revision: 1, dirty: true }));
+    if (!changeState((next) => {
+      if (previous) { const index = next.plans.findIndex((item) => item.id === plan.id); if (index >= 0) next.plans[index] = plan; }
+      else { next.plans.push(plan); next.tasks.push(...tasks); }
+    })) return;
+    $("planDialog").close();
+    if (tasks.length) selectedDate = tasks[0].date;
+    render(); notify(previous ? "Plano atualizado. As atividades existentes foram mantidas." : "Plano criado com " + tasks.length + (tasks.length === 1 ? " sessão no calendário." : " sessões no calendário.")); syncNow();
+  }
+
+  function deletePlan(id) {
+    const plan = state.plans.find((item) => item.id === id && !item.deleted);
+    if (!plan || !window.confirm("Excluir o plano “" + plan.name + "”? As atividades já criadas permanecerão no calendário.")) return;
+    if (!changeState((next) => { const current = next.plans.find((item) => item.id === id); current.deleted = true; current.revision += 1; current.dirty = true; })) return;
+    render(); notify("Plano removido. As atividades foram mantidas no calendário."); syncNow();
+  }
+
+  function openReorganize(id) {
+    const plan = state.plans.find((item) => item.id === id && !item.deleted);
+    if (!plan) return;
+    reorganizingPlanId = id; reorganizationPreview = null;
+    $("reorganizePlanName").textContent = "Plano: " + plan.name + ". As atividades concluídas serão preservadas.";
+    const tomorrow = addDays(dateKey(new Date()), 1);
+    $("reorganizeStart").value = tomorrow > plan.startDate ? tomorrow : plan.startDate;
+    $("reorganizeDialog").showModal();
+    previewReorganization();
+  }
+
+  function previewReorganization() {
+    const plan = state.plans.find((item) => item.id === reorganizingPlanId && !item.deleted);
+    const list = $("reorganizeList"); list.replaceChildren(); reorganizationPreview = null; $("reorganizeApply").disabled = true;
+    if (!plan) { $("reorganizeSummary").textContent = "Este plano não está mais disponível."; return; }
+    try {
+      const result = Core.reorganize(plan, state.tasks, $("reorganizeStart").value);
+      if (!result.changes.length) { $("reorganizeSummary").textContent = "Não há atividades pendentes ou não cumpridas para reorganizar."; return; }
+      result.planRevision = plan.revision;
+      reorganizationPreview = result;
+      $("reorganizeSummary").textContent = result.changes.length + " atividades serão distribuídas. Conclusão prevista: " + displayDate(plan.endDate) + ". Nova última data: " + displayDate(result.finish) + "." + (result.late ? " A data inicial de conclusão não poderá ser cumprida." : "");
+      $("reorganizeSummary").classList.toggle("late-warning", result.late);
+      for (const change of result.changes) {
+        const task = state.tasks.find((item) => item.id === change.id);
+        list.appendChild(node("div", "reorganize-row", (task ? task.title : "Atividade") + ": " + displayDate(change.fromDate) + (change.fromTime ? " " + change.fromTime : "") + " → " + displayDate(change.date) + " " + change.time + (change.wasMissed ? " · será reaberta; penalidade mantida" : "")));
+      }
+      $("reorganizeApply").disabled = false;
+    } catch (error) { $("reorganizeSummary").textContent = error.message; $("reorganizeSummary").classList.remove("late-warning"); }
+  }
+
+  function applyReorganization() {
+    const preview = reorganizationPreview;
+    const plan = state.plans.find((item) => item.id === reorganizingPlanId && !item.deleted);
+    if (!preview || !plan || plan.revision !== preview.planRevision) { notify("O plano mudou. Atualize a prévia."); return; }
+    const pending = state.tasks.filter((task) => task.planId === plan.id && !task.completed);
+    if (pending.length !== preview.changes.length || preview.changes.some((change) => !pending.some((task) => task.id === change.id && task.revision === change.revision))) { notify("As atividades mudaram. Atualize a prévia."); return; }
+    if (!changeState((next) => {
+      for (const change of preview.changes) {
+        const task = next.tasks.find((item) => item.id === change.id);
+        task.date = change.date; task.time = change.time; task.missed = false; task.dirty = true; task.revision += 1;
+      }
+    })) return;
+    $("reorganizeDialog").close(); reorganizationPreview = null;
+    render(); notify("Cronograma reorganizado. Atividades concluídas foram preservadas."); syncNow();
+  }
+
+  function taskFingerprint(task) {
+    return JSON.stringify([task.title, task.date, task.time, task.reminder, task.notes, task.category, task.planId, task.durationMinutes, task.actualMinutes, task.completed, task.missed, task.penaltyKey]);
+  }
+
+  function openTask(id, planId) {
     editingId = id || null;
     const task = id ? state.tasks.find((item) => item.id === id) : null;
+    editingTaskSnapshot = task ? taskFingerprint(task) : null;
+    addingPlanId = task ? (task.planId || null) : (planId || null);
+    const plan = addingPlanId && state.plans.find((item) => item.id === addingPlanId && !item.deleted);
+    let suggested = null;
+    if (!task && plan) {
+      try {
+        const reservations = state.tasks.filter((item) => item.planId === plan.id).map((item) => Object.assign({}, item, { completed: true }));
+        const placeholder = { id: "new-activity", planId: plan.id, date: plan.startDate, time: "", durationMinutes: plan.sessionMinutes, revision: 1 };
+        const today = dateKey(new Date());
+        suggested = Core.reorganize(plan, reservations.concat(placeholder), today > plan.startDate ? today : plan.startDate).changes[0] || null;
+      } catch (_) {}
+    }
     $("taskDialogTitle").textContent = task ? "Editar tarefa" : "Nova tarefa";
     $("taskTitle").value = task ? task.title : "";
-    $("taskDate").value = task ? task.date : selectedDate;
-    $("taskTime").value = task ? task.time : "";
+    $("taskCategory").value = task ? (task.category || "auto") : (plan ? plan.category : "auto");
+    $("taskDate").value = task ? task.date : (suggested ? suggested.date : selectedDate);
+    $("taskTime").value = task ? task.time : (suggested ? suggested.time : "");
     $("taskReminder").value = task ? (REMINDER_VALUES.includes(task.reminder) ? task.reminder : "calendar") : "0";
     $("taskNotes").value = task ? task.notes : "";
+    $("taskPlanFields").hidden = !addingPlanId;
+    $("taskPlanLabel").textContent = plan ? "Plano: " + plan.name : "Atividade vinculada a um plano removido.";
+    $("taskDuration").value = task ? (task.durationMinutes || "") : (plan ? plan.sessionMinutes : "");
+    $("taskActual").value = task && task.actualMinutes !== null && task.actualMinutes !== undefined ? task.actualMinutes : "";
     $("repeatSection").hidden = Boolean(task);
     resetRepeat($("taskDate").value);
     updateReminderUI();
@@ -504,11 +801,26 @@
     const time = $("taskTime").value;
     const reminder = time ? $("taskReminder").value : "calendar";
     const notes = $("taskNotes").value.trim();
+    const category = $("taskCategory").value;
+    const durationMinutes = addingPlanId ? Number($("taskDuration").value) : null;
+    const actualMinutes = addingPlanId && $("taskActual").value !== "" ? Number($("taskActual").value) : null;
     if (!title || !validDate(date) || !REMINDER_VALUES.includes(reminder) || (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) {
       notify("Confira o título, a data e o horário da tarefa.");
       return;
     }
-    if (editingId && !state.tasks.some((task) => task.id === editingId)) { notify("Esta tarefa não está mais disponível."); return; }
+    if (!["auto", "nenhuma", ...Core.CATEGORY_IDS].includes(category) || (addingPlanId && (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440 || (actualMinutes !== null && (!Number.isInteger(actualMinutes) || actualMinutes < 0 || actualMinutes > 1440))))) {
+      notify("Confira a área e os tempos da atividade."); return;
+    }
+    const currentTask = editingId && state.tasks.find((task) => task.id === editingId);
+    if (editingId && !currentTask) { notify("Esta tarefa não está mais disponível."); return; }
+    if (currentTask && taskFingerprint(currentTask) !== editingTaskSnapshot) { notify("A tarefa mudou em outro aparelho. Feche e abra a edição novamente."); return; }
+    const targetPlan = addingPlanId && state.plans.find((plan) => plan.id === addingPlanId && !plan.deleted);
+    if (addingPlanId && !editingId && !targetPlan) { notify("Este plano não está mais disponível."); return; }
+    if (!editingId && targetPlan && targetPlan.stages.length >= 60 && !targetPlan.stages.some((stage) => stage.toLocaleLowerCase("pt-BR") === title.toLocaleLowerCase("pt-BR"))) { notify("O plano já tem 60 etapas. Edite o plano ou use outro objetivo."); return; }
+    if (!editingId && targetPlan && !targetPlan.stages.some((stage) => stage.toLocaleLowerCase("pt-BR") === title.toLocaleLowerCase("pt-BR"))) {
+      try { recordEvent(Object.assign({}, targetPlan, { stages: targetPlan.stages.concat(title), revision: targetPlan.revision + 1 })); }
+      catch (error) { notify(error.message); return; }
+    }
     let dates;
     try {
       const days = Array.from(document.querySelectorAll("#repeatWeekdays input:checked"), (box) => Number(box.value));
@@ -517,11 +829,17 @@
       notify(error.message);
       return;
     }
-    const newTasks = editingId ? [] : dates.map((day) => ({ id: newId(), title, date: day, time, reminder, notes, completed: false, completedAt: null, createdAt: Date.now(), dirty: true, revision: 1 }));
+    const newTasks = editingId ? [] : dates.map((day) => ({ id: newId(), title, date: day, time, reminder, notes, category, planId: addingPlanId, durationMinutes, actualMinutes, missed: false, completed: false, completedAt: null, createdAt: Date.now(), dirty: true, revision: 1 }));
     const ok = changeState((next) => {
       const current = editingId ? next.tasks.find((task) => task.id === editingId) : null;
-      if (current) Object.assign(current, { title, date, time, reminder, notes, dirty: true, revision: current.revision + 1 });
-      else next.tasks.push(...newTasks);
+      if (current) Object.assign(current, { title, date, time, reminder, notes, category, durationMinutes, actualMinutes, dirty: true, revision: current.revision + 1 });
+      else {
+        next.tasks.push(...newTasks);
+        const plan = targetPlan && next.plans.find((item) => item.id === targetPlan.id);
+        if (plan && !plan.stages.some((stage) => stage.toLocaleLowerCase("pt-BR") === title.toLocaleLowerCase("pt-BR"))) {
+          plan.stages.push(title); plan.revision += 1; plan.dirty = true;
+        }
+      }
     });
     if (!ok) return;
     selectedDate = dates[0];
@@ -532,10 +850,26 @@
   }
 
   function toggleTask(id, completed) {
+    const current = state.tasks.find((item) => item.id === id);
+    if (!current) return;
+    if (completed && current.planId) {
+      completingTaskId = id;
+      completingTaskSnapshot = taskFingerprint(current);
+      $("completeTaskName").textContent = current.title;
+      $("completeMinutes").value = current.actualMinutes === null || current.actualMinutes === undefined ? "" : current.actualMinutes;
+      $("completeDialog").showModal();
+      return;
+    }
+    applyTaskCompletion(id, completed, undefined);
+  }
+
+  function applyTaskCompletion(id, completed, actualMinutes) {
     const ok = changeState((next) => {
       const task = next.tasks.find((item) => item.id === id);
       if (!task) return;
       task.completed = completed;
+      if (completed) task.missed = false;
+      if (actualMinutes !== undefined) task.actualMinutes = actualMinutes;
       task.completedAt = completed ? Date.now() : null;
       task.dirty = true;
       task.revision += 1;
@@ -544,6 +878,75 @@
     render();
     if (completed) notify("Tarefa concluída. +10 pontos.");
     syncNow();
+  }
+
+  function completePlanTask(event) {
+    event.preventDefault();
+    const value = $("completeMinutes").value;
+    const minutes = value === "" ? null : Number(value);
+    if (minutes !== null && (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440)) { notify("Informe um tempo entre 0 e 1440 minutos."); return; }
+    const id = completingTaskId;
+    const current = state.tasks.find((item) => item.id === id);
+    if (!current || taskFingerprint(current) !== completingTaskSnapshot) { $("completeDialog").close(); renderDay(); notify("A atividade mudou. Abra a conclusão novamente para conferir."); return; }
+    completingTaskId = null;
+    completingTaskSnapshot = null;
+    $("completeDialog").close();
+    applyTaskCompletion(id, true, minutes);
+  }
+
+  function playMissedAlert() {
+    if (state.settings.alertMuted || state.settings.alertVolume <= 0) return;
+    try {
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) return;
+      if (!alertAudioContext) alertAudioContext = new Audio();
+      if (alertAudioContext.state === "suspended") alertAudioContext.resume();
+      const oscillator = alertAudioContext.createOscillator();
+      const gain = alertAudioContext.createGain();
+      const start = alertAudioContext.currentTime;
+      oscillator.type = "sine";
+      oscillator.frequency.setValueAtTime(620, start);
+      oscillator.frequency.setValueAtTime(440, start + 0.12);
+      gain.gain.setValueAtTime(Math.max(0.001, state.settings.alertVolume / 100 * 0.12), start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.3);
+      oscillator.connect(gain); gain.connect(alertAudioContext.destination);
+      oscillator.start(start); oscillator.stop(start + 0.31);
+    } catch (error) { console.error(error); }
+  }
+
+  function markTaskMissed(id) {
+    const task = state.tasks.find((item) => item.id === id);
+    if (!task || task.completed || task.missed) return;
+    playMissedAlert();
+    const occurrence = /^ma[0-9a-f]{32}$/.test(task.penaltyKey || "") ? task.penaltyKey : task.id;
+    const operationId = "pn" + occurrence.slice(2);
+    const alreadyRecorded = state.rewardOps.some((operation) => operation.id === operationId);
+    const at = nextOperationTime();
+    const ok = changeState((next) => {
+      const current = next.tasks.find((item) => item.id === id);
+      if (!current) return;
+      current.missed = true; current.completed = false; current.completedAt = null; current.penaltyKey = occurrence;
+      current.dirty = true; current.revision += 1;
+      if (!next.rewardOps.some((operation) => operation.id === operationId)) next.rewardOps.push({ id: operationId, type: "penalty", taskId: occurrence, title: current.title, at, revision: 1, dirty: true });
+    });
+    if (!ok) { render(); return; }
+    const ledger = Core.rewardLedger(state.rewardOps);
+    const penalty = ledger.penalties.find((item) => item.id === operationId);
+    render();
+    if (alreadyRecorded) notify("Penalidade desta ocorrência já registrada. Saldo: " + ledger.balance + ".");
+    else if (penalty && penalty.lost) notify("Penalidade: 1 recompensa descontada. Saldo: " + ledger.balance + ".");
+    else notify("Não há recompensas disponíveis para descontar. Saldo: " + ledger.balance + ".");
+    syncNow();
+  }
+
+  function reopenTask(id) {
+    const ok = changeState((next) => {
+      const task = next.tasks.find((item) => item.id === id);
+      if (!task || !task.missed) return;
+      task.missed = false; task.dirty = true; task.revision += 1;
+    });
+    if (!ok) return;
+    render(); notify("Tarefa reaberta. O histórico da penalidade foi mantido."); syncNow();
   }
 
   function deleteTask(id) {
@@ -574,7 +977,7 @@
     render();
   }
 
-  function pendingCount() { return state.tasks.filter((task) => task.dirty).length + state.pendingDeletes.length; }
+  function pendingCount() { return state.tasks.filter((task) => task.dirty).length + state.pendingDeletes.length + state.plans.filter((plan) => plan.dirty).length + state.rewardOps.filter((operation) => operation.dirty).length; }
 
   function activeToken() {
     if (accessToken && Date.now() >= tokenExpiresAt - 15000) {
@@ -681,13 +1084,14 @@
       const clock = task.time.split(":").map(Number);
       const begins = new Date(parts[0], parts[1] - 1, parts[2], clock[0], clock[1]);
       start = { dateTime: begins.toISOString() };
-      end = { dateTime: new Date(begins.getTime() + 60 * 60 * 1000).toISOString() };
+      const duration = Number.isInteger(task.durationMinutes) && task.durationMinutes > 0 && task.durationMinutes <= 1440 ? task.durationMinutes : 60;
+      end = { dateTime: new Date(begins.getTime() + duration * 60 * 1000).toISOString() };
     } else {
       start = { date: task.date };
       end = { date: addDays(task.date, 1) };
     }
     let reminders = { useDefault: true };
-    if (task.completed || task.reminder === "none") reminders = { useDefault: false, overrides: [] };
+    if (task.completed || task.missed || task.reminder === "none") reminders = { useDefault: false, overrides: [] };
     else if (task.time && REMINDER_VALUES.includes(task.reminder) && /^\d+$/.test(task.reminder)) {
       reminders = { useDefault: false, overrides: [{ method: "popup", minutes: Number(task.reminder) }] };
     }
@@ -706,7 +1110,13 @@
         maCompleted: task.completed ? "1" : "0",
         maCompletedAt: task.completedAt ? String(task.completedAt) : "0",
         maCreatedAt: String(task.createdAt || Date.now()),
-        maRevision: String(task.revision || 1)
+        maRevision: String(task.revision || 1),
+        maPlanId: /^pl[0-9a-f]{32}$/.test(task.planId || "") ? task.planId : "-",
+        maDuration: Number.isInteger(task.durationMinutes) && task.durationMinutes > 0 ? String(task.durationMinutes) : "0",
+        maActual: Number.isInteger(task.actualMinutes) && task.actualMinutes >= 0 ? String(task.actualMinutes) : "-1",
+        maMissed: !task.completed && task.missed ? "1" : "0",
+        maCategory: ["auto", "nenhuma", ...Core.CATEGORY_IDS].includes(task.category) ? task.category : "auto",
+        maPenaltyKey: /^ma[0-9a-f]{32}$/.test(task.penaltyKey || "") ? task.penaltyKey : "-"
       } }
     };
   }
@@ -780,23 +1190,101 @@
     const completedAt = completed && remoteCompletedAt > 0 ? remoteCompletedAt : (legacy && previous && previous.completed && previous.completedAt ? previous.completedAt : null);
     const createdAt = Number(metadata.maCreatedAt) || (legacy && previous && previous.createdAt) || Date.parse(event.created || "") || Date.now();
     const revision = Math.max(1, Number(metadata.maRevision) || (previous && Number(previous.revision)) || 1);
-    return { id: event.id, title, date, time, reminder, notes, completed, completedAt, createdAt, revision, dirty: false, googleEtag: event.etag || null };
+    const duration = Number(metadata.maDuration), actual = Number(metadata.maActual);
+    const planId = /^pl[0-9a-f]{32}$/.test(metadata.maPlanId || "") ? metadata.maPlanId : (metadata.maPlanId === undefined && previous ? previous.planId || null : null);
+    const durationMinutes = Number.isInteger(duration) && duration > 0 && duration <= 1440 ? duration : (metadata.maDuration === undefined && previous ? previous.durationMinutes || null : null);
+    const actualMinutes = metadata.maActual !== undefined && Number.isInteger(actual) && actual >= 0 && actual <= 1440 ? actual : (metadata.maActual === undefined && previous && previous.actualMinutes !== undefined ? previous.actualMinutes : null);
+    const category = ["auto", "nenhuma", ...Core.CATEGORY_IDS].includes(metadata.maCategory) ? metadata.maCategory : (metadata.maCategory === undefined && previous ? previous.category || "auto" : "auto");
+    const penaltyKey = /^ma[0-9a-f]{32}$/.test(metadata.maPenaltyKey || "") ? metadata.maPenaltyKey : (metadata.maPenaltyKey === undefined && previous ? previous.penaltyKey || null : null);
+    const missed = !completed && (metadata.maMissed === "1" || (metadata.maMissed === undefined && previous && previous.missed));
+    return { id: event.id, title, date, time, reminder, notes, completed, completedAt, createdAt, revision, planId, durationMinutes, actualMinutes, category, missed: Boolean(missed), penaltyKey, dirty: false, googleEtag: event.etag || null };
   }
 
   function conflictCopy(task) {
     return Object.assign({}, task, {
       id: newId(),
       title: task.title.slice(0, 111) + " (cópia)",
+      penaltyKey: task.penaltyKey || task.id,
       revision: 1,
       dirty: true,
       googleEtag: null
     });
   }
 
+  function recordKind(id) {
+    if (/^pl[0-9a-f]{32}$/.test(id || "")) return "plan";
+    if (/^(ra|pn)[0-9a-f]{32}$/.test(id || "")) return "reward";
+    return null;
+  }
+
+  function cleanRecord(record, expectedKind) {
+    if (!record || recordKind(record.id) !== expectedKind) throw new Error("Um registro do Meu Ano tem identificador inválido.");
+    const clean = Object.assign({}, record);
+    delete clean.dirty; delete clean.googleEtag;
+    if (expectedKind === "plan") {
+      Core.validatePlan(clean);
+      if (!Number.isInteger(clean.revision) || clean.revision < 1 || typeof clean.deleted !== "boolean") throw new Error("Um plano sincronizado é inválido.");
+    } else {
+      if (!Number.isFinite(Number(clean.at)) || Number(clean.at) <= 0 || !Number.isInteger(clean.revision) || clean.revision < 1) throw new Error("Um registro de recompensa é inválido.");
+      if (clean.type === "adjustment") {
+        if (!/^ra/.test(clean.id) || !Number.isInteger(clean.delta) || Math.abs(clean.delta) > 1000000) throw new Error("Um ajuste de saldo é inválido.");
+      } else if (clean.type === "penalty") {
+        if (!/^pn/.test(clean.id) || !/^ma[0-9a-f]{32}$/.test(clean.taskId || "") || clean.id !== "pn" + clean.taskId.slice(2) || typeof clean.title !== "string" || !clean.title.trim() || clean.title.length > 120) throw new Error("Uma penalidade é inválida.");
+      } else throw new Error("Um registro de recompensa é inválido.");
+    }
+    return clean;
+  }
+
+  function recordEvent(record) {
+    const kind = recordKind(record.id);
+    const clean = cleanRecord(record, kind);
+    const serialized = JSON.stringify(clean);
+    const encoder = new TextEncoder();
+    if (encoder.encode(serialized).length > 22000) throw new Error("O plano é grande demais para sincronizar. Reduza a descrição ou divida as etapas.");
+    const parts = [];
+    let part = "", bytes = 0;
+    for (const character of serialized) {
+      const size = encoder.encode(character).length;
+      if (bytes + size > 800) { parts.push(part); part = ""; bytes = 0; }
+      part += character; bytes += size;
+    }
+    if (part) parts.push(part);
+    const properties = { meuAnoRecord: kind, maFormat: "1", maParts: String(parts.length) };
+    parts.forEach((value, index) => { properties["maPart" + index] = value; });
+    return { summary: "Meu Ano — dados sincronizados", description: "Registro privado usado para sincronizar planos e recompensas do Meu Ano.",
+      start: { date: "1970-01-01" }, end: { date: "1970-01-02" }, visibility: "private", transparency: "transparent",
+      reminders: { useDefault: false, overrides: [] }, extendedProperties: { private: properties } };
+  }
+
+  function recordFromEvent(event) {
+    const kind = recordKind(event && event.id);
+    const properties = event && event.extendedProperties && event.extendedProperties.private;
+    if (!kind || !properties || properties.meuAnoRecord !== kind || properties.maFormat !== "1") throw new Error("Um evento de dados não pertence ao Meu Ano.");
+    const count = Number(properties.maParts);
+    if (!Number.isInteger(count) || count < 1 || count > 28) throw new Error("Um registro sincronizado está incompleto.");
+    const parts = [];
+    for (let index = 0; index < count; index++) {
+      if (typeof properties["maPart" + index] !== "string") throw new Error("Um registro sincronizado está incompleto.");
+      parts.push(properties["maPart" + index]);
+    }
+    let record;
+    try { record = cleanRecord(JSON.parse(parts.join("")), kind); } catch (error) { throw new Error("Não foi possível ler um plano ou registro de recompensa: " + error.message); }
+    if (record.id !== event.id) throw new Error("O identificador de um registro sincronizado não corresponde ao evento.");
+    return Object.assign(record, { dirty: false, googleEtag: event.etag || null });
+  }
+
+  function recordCopy(plan) {
+    return Object.assign({}, plan, { id: newRecordId("pl"), name: plan.name.slice(0, 111) + " (cópia)",
+      conflictOf: plan.id, deleted: false, revision: 1, dirty: true, googleEtag: null });
+  }
+
   async function pullRemoteTasks() {
     const remote = new Map();
     const cancelled = new Set();
     const localById = new Map(state.tasks.map((task) => [task.id, task]));
+    const remoteRecords = new Map();
+    const cancelledRecords = new Set();
+    const localRecords = new Map(state.plans.concat(state.rewardOps).map((record) => [record.id, record]));
     const tokens = new Set();
     let pageToken = "";
     do {
@@ -809,6 +1297,17 @@
       const page = await apiRequest("GET", "?" + query.toString());
       if (!page || page.missing || (page.items !== undefined && !Array.isArray(page.items))) throw new Error("Não foi possível ler a lista completa da Google Agenda.");
       for (const event of page.items || []) {
+        const kind = recordKind(event && event.id);
+        if (kind) {
+          if (event.status === "cancelled") { if (localRecords.has(event.id)) cancelledRecords.add(event.id); continue; }
+          const properties = event.extendedProperties && event.extendedProperties.private;
+          if (!properties || properties.meuAnoRecord !== kind) {
+            if (localRecords.has(event.id)) throw new Error("Um registro com o mesmo identificador não pertence ao Meu Ano.");
+            continue;
+          }
+          remoteRecords.set(event.id, recordFromEvent(event));
+          continue;
+        }
         if (!event || !/^ma[0-9a-f]{32}$/.test(event.id || "")) continue;
         if (event.status === "cancelled") { cancelled.add(event.id); continue; }
         if (!belongsToApp(event, event.id)) {
@@ -832,6 +1331,14 @@
         taskFromEvent(event, task);
         remote.set(task.id, event);
       }
+    }
+
+    for (const record of state.plans.concat(state.rewardOps)) {
+      if (!record.googleEtag || remoteRecords.has(record.id)) continue;
+      if (cancelledRecords.has(record.id)) throw new Error("Um registro de planos ou recompensas foi excluído na Google Agenda. Os dados locais foram preservados.");
+      const event = await apiRequest("GET", "/" + encodeURIComponent(record.id));
+      if (event.missing || event.status === "cancelled") throw new Error("Um registro de planos ou recompensas não foi encontrado na Google Agenda. Os dados locais foram preservados.");
+      remoteRecords.set(record.id, recordFromEvent(event));
     }
 
     let conflicts = 0;
@@ -858,6 +1365,31 @@
       }
       for (const [id, event] of remote) if (!pending.has(id)) merged.push(taskFromEvent(event));
       next.tasks = merged;
+      const mergeRecords = (localItems, kind) => {
+        const result = [];
+        for (const local of localItems) {
+          const incoming = remoteRecords.get(local.id);
+          if (!incoming) { result.push(local); continue; }
+          remoteRecords.delete(local.id);
+          if (local.dirty && local.googleEtag && incoming.googleEtag && local.googleEtag !== incoming.googleEtag) {
+            result.push(incoming);
+            if (kind === "plan" && !local.deleted) result.push(recordCopy(local));
+            conflicts++;
+          } else if (local.dirty && !local.googleEtag) {
+            const same = JSON.stringify(cleanRecord(local, kind)) === JSON.stringify(cleanRecord(incoming, kind));
+            result.push(incoming);
+            if (kind === "plan" && !same && !local.deleted) { result.push(recordCopy(local)); conflicts++; }
+          } else {
+            result.push(local.dirty ? local : incoming);
+          }
+        }
+        for (const [id, record] of remoteRecords) {
+          if (recordKind(id) === kind) { result.push(record); remoteRecords.delete(id); }
+        }
+        return result;
+      };
+      next.plans = mergeRecords(next.plans, "plan");
+      next.rewardOps = mergeRecords(next.rewardOps, "reward");
     });
     if (!ok) throw new Error("Não foi possível salvar as tarefas sincronizadas.");
     if (conflicts) notify("Alterações simultâneas foram preservadas em " + conflicts + (conflicts === 1 ? " cópia." : " cópias."));
@@ -921,6 +1453,41 @@
     });
   }
 
+  async function syncRecord(record) {
+    const kind = recordKind(record.id);
+    const collection = kind === "plan" ? "plans" : "rewardOps";
+    const existing = await apiRequest("GET", "/" + encodeURIComponent(record.id));
+    let saved;
+    if (existing.status === "cancelled" || (existing.missing && record.googleEtag)) throw new Error("Um registro de planos ou recompensas foi removido da Google Agenda. Os dados locais foram preservados.");
+    if (existing.missing) {
+      const body = recordEvent(record); body.id = record.id;
+      saved = await apiRequest("POST", "", body);
+    } else {
+      const incoming = recordFromEvent(existing);
+      if (!record.googleEtag) {
+        const same = JSON.stringify(cleanRecord(record, kind)) === JSON.stringify(cleanRecord(incoming, kind));
+        if (kind === "reward" || same) {
+          return changeState((next) => {
+            const index = next[collection].findIndex((item) => item.id === record.id);
+            if (index >= 0 && next[collection][index].revision === record.revision) next[collection][index] = incoming;
+          });
+        }
+        const conflict = new Error("O plano mudou em outro aparelho."); conflict.status = 412; throw conflict;
+      }
+      if (existing.etag && record.googleEtag !== existing.etag) {
+        const conflict = new Error("O registro mudou em outro aparelho."); conflict.status = 412; throw conflict;
+      }
+      saved = await apiRequest("PATCH", "/" + encodeURIComponent(record.id), recordEvent(record), existing.etag);
+    }
+    return changeState((next) => {
+      const current = next[collection].find((item) => item.id === record.id);
+      if (current) {
+        current.googleEtag = saved.etag || existing.etag || null;
+        if (current.revision === record.revision) current.dirty = false;
+      }
+    });
+  }
+
   async function syncNow() {
     if (syncing || syncRetryTimer || !activeToken()) { renderGoogleStatus(); return; }
     syncing = true;
@@ -934,6 +1501,13 @@
         if (deletion) {
           if (!await syncDeletion(deletion)) break;
         } else {
+          const record = state.plans.find((plan) => plan.dirty) || state.rewardOps.find((operation) => operation.dirty);
+          if (record) {
+            if (!await syncRecord(Object.assign({}, record))) break;
+            retryAttempts = 0; renderGoogleStatus();
+            if (pendingCount() && activeToken()) await new Promise((resolve) => setTimeout(resolve, 250));
+            continue;
+          }
           const next = state.tasks.find((task) => task.dirty);
           if (!next) break;
           if (!await syncTask(Object.assign({}, next))) break;
@@ -990,7 +1564,7 @@
   }
 
   function backup() {
-    const data = { format: "meu-ano-backup", version: 1, createdAt: new Date().toISOString(), tasks: state.tasks };
+    const data = { format: "meu-ano-backup", version: 2, createdAt: new Date().toISOString(), tasks: state.tasks, plans: state.plans, rewardOps: state.rewardOps, settings: state.settings };
     download("meu-ano-backup-" + dateKey(new Date()) + ".json", JSON.stringify(data, null, 2), "application/json;charset=utf-8");
     notify("Cópia de segurança baixada.");
   }
@@ -999,8 +1573,17 @@
     if (!task || typeof task.id !== "string" || !/^ma[0-9a-f]{32}$/.test(task.id) || typeof task.title !== "string" || !task.title.trim() || task.title.length > 120 || !validDate(task.date)) throw new Error("Tarefa inválida.");
     const reminder = task.reminder === undefined ? "calendar" : task.reminder;
     if (typeof task.notes !== "string" || task.notes.length > 1000 || typeof task.time !== "string" || (task.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(task.time)) || typeof task.completed !== "boolean" || !REMINDER_VALUES.includes(reminder)) throw new Error("Tarefa inválida.");
+    if (task.planId != null && !/^pl[0-9a-f]{32}$/.test(task.planId)) throw new Error("Vínculo de plano inválido.");
+    if (task.durationMinutes != null && (!Number.isInteger(task.durationMinutes) || task.durationMinutes < 1 || task.durationMinutes > 1440)) throw new Error("Duração inválida.");
+    if (task.actualMinutes != null && (!Number.isInteger(task.actualMinutes) || task.actualMinutes < 0 || task.actualMinutes > 1440)) throw new Error("Tempo estudado inválido.");
+    if (task.category != null && !["auto", "nenhuma", ...Core.CATEGORY_IDS].includes(task.category)) throw new Error("Área inválida.");
+    if (task.penaltyKey != null && !/^ma[0-9a-f]{32}$/.test(task.penaltyKey)) throw new Error("Identificador de penalidade inválido.");
+    if (task.missed != null && typeof task.missed !== "boolean") throw new Error("Situação de tarefa inválida.");
     const completedAt = Number(task.completedAt);
-    return { id: task.id, title: task.title.trim(), date: task.date, time: task.time, reminder, notes: task.notes, completed: task.completed, completedAt: task.completed && Number.isFinite(completedAt) && completedAt > 0 ? completedAt : (task.completed ? Date.now() : null), createdAt: Number(task.createdAt) || Date.now(), dirty: true, revision: Math.max(1, Number(task.revision) || 1) + 1 };
+    return { id: task.id, title: task.title.trim(), date: task.date, time: task.time, reminder, notes: task.notes, completed: task.completed, completedAt: task.completed && Number.isFinite(completedAt) && completedAt > 0 ? completedAt : (task.completed ? Date.now() : null), createdAt: Number(task.createdAt) || Date.now(),
+      planId: task.planId || null, durationMinutes: task.durationMinutes || null, actualMinutes: task.actualMinutes == null ? null : task.actualMinutes,
+      category: task.category || "auto", missed: !task.completed && Boolean(task.missed), penaltyKey: task.penaltyKey || null,
+      dirty: true, revision: Math.max(1, Number(task.revision) || 1) + 1 };
   }
 
   async function restore(event) {
@@ -1010,18 +1593,38 @@
     try {
       if (file.size > 10 * 1024 * 1024) throw new Error("Arquivo grande demais.");
       const data = JSON.parse(await file.text());
-      if (data.format !== "meu-ano-backup" || data.version !== 1 || !Array.isArray(data.tasks) || data.tasks.length > 10000) throw new Error("Formato não reconhecido.");
+      if (data.format !== "meu-ano-backup" || ![1, 2].includes(data.version) || !Array.isArray(data.tasks) || data.tasks.length > 10000) throw new Error("Formato não reconhecido.");
       const imported = data.tasks.map(cleanImportedTask);
       if (new Set(imported.map((task) => task.id)).size !== imported.length) throw new Error("Há tarefas duplicadas na cópia.");
-      if (!window.confirm("Restaurar " + imported.length + " tarefa(s)? Tarefas com o mesmo identificador serão substituídas e enviadas novamente à Google Agenda quando conectada.")) return;
+      let plans = [], operations = [];
+      if (data.version === 2) {
+        if (!Array.isArray(data.plans) || !Array.isArray(data.rewardOps) || data.plans.length > 1000 || data.rewardOps.length > 10000 || !data.settings || !Number.isFinite(data.settings.alertVolume) || data.settings.alertVolume < 0 || data.settings.alertVolume > 100 || typeof data.settings.alertMuted !== "boolean") throw new Error("Dados de planos ou recompensas inválidos.");
+        plans = data.plans.map((item) => Object.assign(cleanRecord(item, "plan"), { dirty: true, googleEtag: null }));
+        operations = data.rewardOps.map((item) => Object.assign(cleanRecord(item, "reward"), { dirty: true, googleEtag: null }));
+        if (new Set(plans.map((item) => item.id)).size !== plans.length || new Set(operations.map((item) => item.id)).size !== operations.length) throw new Error("Há registros duplicados na cópia.");
+      }
+      if (!window.confirm("Restaurar " + imported.length + " tarefa(s)" + (data.version === 2 ? ", " + plans.length + " plano(s) e os registros de recompensas" : "") + "? Itens com o mesmo identificador serão atualizados e sincronizados com a Google Agenda.")) return;
       const previouslyDamaged = storageDamaged;
       storageDamaged = false;
       const ok = changeState((next) => {
         const map = new Map(next.tasks.map((task) => [task.id, task]));
-        for (const task of imported) map.set(task.id, task);
+        for (const task of imported) {
+          const previous = map.get(task.id);
+          if (data.version === 1 && previous) Object.assign(task, { planId: previous.planId || null, durationMinutes: previous.durationMinutes || null, actualMinutes: previous.actualMinutes == null ? null : previous.actualMinutes, category: previous.category || "auto", missed: !task.completed && Boolean(previous.missed), penaltyKey: previous.penaltyKey || null });
+          map.set(task.id, task);
+        }
         next.tasks = Array.from(map.values());
         const ids = new Set(imported.map((task) => task.id));
         next.pendingDeletes = next.pendingDeletes.filter((value) => !ids.has(deletionId(value)));
+        if (data.version === 2) {
+          const planMap = new Map(next.plans.map((item) => [item.id, item]));
+          for (const plan of plans) { const old = planMap.get(plan.id); if (old) plan.googleEtag = old.googleEtag || null; planMap.set(plan.id, plan); }
+          next.plans = Array.from(planMap.values());
+          const operationsMap = new Map(next.rewardOps.map((item) => [item.id, item]));
+          for (const operation of operations) if (!operationsMap.has(operation.id)) operationsMap.set(operation.id, operation);
+          next.rewardOps = Array.from(operationsMap.values());
+          next.settings = { alertVolume: data.settings.alertVolume, alertMuted: data.settings.alertMuted };
+        }
       });
       if (!ok) { storageDamaged = previouslyDamaged; return; }
       render();
@@ -1077,6 +1680,19 @@
   }
 
   $("themeButton").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true));
+  $("newPlanButton").addEventListener("click", () => openPlan());
+  $("planForm").addEventListener("submit", savePlan);
+  $("planStart").addEventListener("change", updatePlanDays);
+  $("planEnd").addEventListener("change", updatePlanDays);
+  $("planDays").addEventListener("input", updatePlanEnd);
+  $("rewardForm").addEventListener("submit", saveRewardBalance);
+  $("alertVolume").addEventListener("input", saveAudioSettings);
+  $("alertMuted").addEventListener("change", saveAudioSettings);
+  $("completeForm").addEventListener("submit", completePlanTask);
+  $("completeDialog").addEventListener("close", () => { completingTaskId = null; completingTaskSnapshot = null; renderDay(); });
+  $("reorganizePreviewButton").addEventListener("click", previewReorganization);
+  $("reorganizeApply").addEventListener("click", applyReorganization);
+  $("reorganizeStart").addEventListener("change", () => { reorganizationPreview = null; $("reorganizeApply").disabled = true; $("reorganizeSummary").textContent = "Atualize a prévia para conferir as novas datas."; });
   $("newTaskTop").addEventListener("click", () => openTask());
   $("newTaskDay").addEventListener("click", () => openTask());
   $("taskForm").addEventListener("submit", saveTask);
@@ -1122,10 +1738,11 @@
   });
   $("changeAccountButton").addEventListener("click", () => {
     if (syncing) { notify("Aguarde o fim do envio antes de alterar a conta."); return; }
-    if (!window.confirm("Alterar a conta vinculada? Os eventos já enviados permanecerão na conta anterior. As tarefas locais serão enviadas para a nova conta; exclusões ainda pendentes da conta anterior serão descartadas.")) return;
+    if (!window.confirm("Alterar a conta vinculada? Os eventos já enviados permanecerão na conta anterior. As tarefas, planos e registros de recompensas locais serão enviados para a nova conta; exclusões ainda pendentes da conta anterior serão descartadas.")) return;
     const ok = changeState((next) => {
       next.pendingDeletes = [];
       for (const task of next.tasks) { task.dirty = true; task.googleEtag = null; task.revision += 1; }
+      for (const record of next.plans.concat(next.rewardOps)) { record.dirty = true; record.googleEtag = null; }
     });
     if (!ok) return;
     try { localStorage.removeItem(ACCOUNT_KEY); } catch (_) { notify("Não foi possível alterar a conta vinculada."); return; }

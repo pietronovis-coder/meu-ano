@@ -102,3 +102,38 @@ html[data-theme=dark] .task-synced{color:#a3cba8}
 .badge-note{margin:7px 0 0;color:#8da090;font-size:10px;line-height:1.4}
 html[data-theme=dark] .badge .badge-name,html[data-theme=dark] .badge .badge-progress,html[data-theme=dark] .badge-note{color:#a7bbaa}
 html[data-theme=dark] .badge.unlocked .badge-name{color:#c0d9c1}
+
+.section-nav{display:flex;gap:8px;flex-wrap:wrap;margin:-10px 0 24px}
+.workspace>*{min-width:0}.calendar-summary{flex-wrap:wrap}.calendar-summary #yearSummary{min-width:0;overflow-wrap:anywhere}
+.section-nav a{padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--forest);font-size:12px;font-weight:700;text-decoration:none}
+.section-nav a:hover{background:var(--sage)}
+.feature-section{margin-top:20px;padding:24px;scroll-margin-top:18px}
+.feature-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.feature-heading h2{margin:7px 0 0;font:400 26px Georgia,serif;color:var(--ink)}
+.feature-copy{margin:12px 0 17px;color:var(--muted);font-size:12px;line-height:1.5}
+.plans-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px}
+.plan-card{padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--cream);min-width:0}
+.plan-card h3{margin:0 0 6px;color:var(--ink);font-size:16px;overflow-wrap:anywhere}
+.plan-card p{margin:5px 0;color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.plan-card .plan-progress{margin:12px 0 8px}
+.plan-stats{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
+.plan-stat{padding:6px 8px;border-radius:7px;background:var(--paper);color:var(--forest);font-size:11px}
+.plan-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
+.plan-actions .button{min-height:34px;padding:7px 10px;font-size:11px}
+.plan-empty{margin:0;color:var(--muted);font-size:12px}
+.task-actions{flex-wrap:wrap}.task-actions .missed-action{color:#ad6954}.task-item.missed{border-color:#e2b9aa}.task-item.missed .task-title{color:#a85d48}
+.month-task.missed{text-decoration:line-through;color:#b87865}
+.reward-total{display:flex;align-items:baseline;gap:6px;color:var(--forest)}.reward-total strong{font:400 30px Georgia,serif}.reward-total span{font-size:11px}
+.reward-form{max-width:380px}.reward-form label,.audio-settings>label{display:block;margin:12px 0 6px;color:var(--ink);font-size:12px;font-weight:700}
+.inline-control{display:flex;align-items:center;gap:8px}.inline-control input{min-width:0;flex:1}
+.feature-section input[type=number],.dialog .inline-control input{padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--ink)}
+.audio-settings{max-width:380px}.audio-settings input[type=range]{width:100%;accent-color:#719a78}.audio-settings .mute-control{display:flex;align-items:center;gap:7px;font-weight:500}
+.reward-history{margin-top:18px;border-top:1px solid var(--line);padding-top:15px;color:var(--ink);font-size:12px}.reward-history summary{cursor:pointer;font-weight:700}.reward-history-item{padding:10px 0;border-bottom:1px solid var(--line);color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.form-error{min-height:1em;margin:8px 0;color:#b85f4b;font-size:12px}.reorganize-list{max-height:260px;overflow:auto;margin:12px 0}.reorganize-row{padding:7px 0;border-bottom:1px solid var(--line);font-size:12px;line-height:1.4}.late-warning{color:#b85f4b;font-weight:700}
+html[data-theme=dark] .section-nav a{background:#203326;color:#c1dfc4;border-color:#3b5940}
+html[data-theme=dark] .section-nav a:hover,html[data-theme=dark] .plan-card{background:#263d2b}
+html[data-theme=dark] .plan-card{border-color:#3b5940}html[data-theme=dark] .plan-card h3,html[data-theme=dark] .feature-heading h2{color:#d5e9d8}
+html[data-theme=dark] .feature-copy,html[data-theme=dark] .plan-card p,html[data-theme=dark] .plan-empty,html[data-theme=dark] .reward-history-item{color:#adbfaf}
+html[data-theme=dark] .plan-stat{background:#1d3022;color:#c1dfc4}html[data-theme=dark] .task-item.missed{border-color:#9a6859}html[data-theme=dark] .task-item.missed .task-title,html[data-theme=dark] .task-actions .missed-action{color:#e4b4a4}
+html[data-theme=dark] .feature-section input[type=number]{background:#15251a;border-color:#3b5940;color:#e0eee1}
+@media(max-width:600px){.feature-section{padding:18px}.feature-heading h2{font-size:23px}.section-nav{gap:6px}.section-nav a{padding:7px 9px}.inline-control{flex-wrap:wrap}.inline-control input{min-width:150px}.plan-actions .button{flex:1 1 auto}.calendar-toolbar{flex-wrap:wrap}}

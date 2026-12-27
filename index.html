@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Meu Ano — calendário de tarefas</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="app.js" defer></script>
+  <script src="core.js?v=2" defer></script>
+  <script src="app.js?v=2" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -34,6 +35,9 @@
   </header>
 
   <main id="inicio" class="page">
+    <nav class="section-nav" aria-label="Seções do aplicativo">
+      <a href="#inicio">Calendário</a><a href="#plansSection">Planos</a><a href="#progressSection">Progresso</a><a href="#rewardsSection">Recompensas</a>
+    </nav>
     <section class="intro">
       <div>
         <p class="eyebrow">GERENCIAMENTO DE TAREFAS</p>
@@ -72,12 +76,15 @@
           <button id="newTaskDay" type="button" class="add-task-button"><span>+</span> Adicionar tarefa</button>
         </section>
 
-        <section class="progress-panel surface" aria-label="Seu progresso">
+        <section class="progress-panel surface" id="progressSection" aria-label="Seu progresso">
           <div class="progress-heading"><div><span class="section-kicker">ACOMPANHAMENTO</span><h2>Progresso</h2></div><span class="progress-star">◌</span></div>
           <div class="level-card"><div id="levelCircle" class="level-circle"><div><small>NÍVEL</small><strong id="levelNumber">1</strong></div></div><div class="level-info"><strong id="levelLabel">Progresso do nível</strong><p id="xpLabel">0 de 50 pontos</p><div class="progress-track"><span id="xpBar"></span></div></div></div>
           <div class="progress-metrics"><div><strong id="completedCount">0</strong><span>tarefas feitas</span></div><div><strong id="streakCount">0</strong><span>dias seguidos</span></div><div><strong id="badgesCount">0/6</strong><span>selinhos</span></div></div>
           <div class="badges-heading"><span>SEUS SELINHOS</span><span>✧</span></div>
           <div id="badges" class="badges"></div>
+          <div class="badges-heading"><span>POR ÁREA</span><span>✧</span></div>
+          <p class="badge-note">Conclua uma atividade de cada área para liberar o selinho.</p>
+          <div id="categoryBadges" class="badges"></div>
           <div id="activitySection" hidden>
             <div class="badges-heading"><span>POR ATIVIDADE</span><span>✧</span></div>
             <p class="badge-note">Até seis atividades frequentes. Toque nos selinhos para ver os critérios.</p>
@@ -87,6 +94,18 @@
         </section>
       </aside>
     </div>
+    <section id="plansSection" class="feature-section surface" aria-labelledby="plansHeading">
+      <div class="feature-heading"><div><p class="section-kicker">CURSOS E OBJETIVOS</p><h2 id="plansHeading">Planos</h2></div><button id="newPlanButton" class="button button-primary" type="button">+ Novo plano</button></div>
+      <p class="feature-copy">Organize etapas e sessões no mesmo calendário das suas tarefas.</p>
+      <div id="plansList" class="plans-list"></div>
+    </section>
+    <section id="rewardsSection" class="feature-section surface" aria-labelledby="rewardsHeading">
+      <div class="feature-heading"><div><p class="section-kicker">ACOMPANHAMENTO</p><h2 id="rewardsHeading">Recompensas</h2></div><div class="reward-total"><strong id="rewardBalance">0</strong><span>disponíveis</span></div></div>
+      <p class="feature-copy">Uma tarefa marcada como não cumprida desconta uma unidade, apenas uma vez por ocorrência.</p>
+      <form id="rewardForm" class="reward-form"><label for="rewardBalanceInput">Ajustar saldo disponível</label><div class="inline-control"><input id="rewardBalanceInput" type="number" min="0" max="1000000" step="1" required><button class="button button-soft" type="submit">Salvar saldo</button></div></form>
+      <div class="audio-settings"><label for="alertVolume">Volume do alerta <strong id="alertVolumeLabel">50%</strong></label><input id="alertVolume" type="range" min="0" max="100" step="5"><label class="mute-control"><input id="alertMuted" type="checkbox"> Silenciar alertas</label></div>
+      <details class="reward-history"><summary>Histórico de penalidades</summary><div id="rewardHistory"></div></details>
+    </section>
     <footer class="footer"><span>Gerenciador de tarefas</span><button id="footerHelp" type="button">Ajuda</button></footer>
   </main>
 
@@ -96,7 +115,10 @@
       <p class="dialog-copy">Defina uma data e, se necessário, um horário e anotações.</p>
       <label for="taskTitle">Descrição da tarefa</label>
       <input id="taskTitle" name="title" maxlength="120" placeholder="Digite a tarefa" required autocomplete="off">
+      <label for="taskCategory">Área da atividade</label>
+      <select id="taskCategory"><option value="auto">Identificar automaticamente</option><option value="estudos">Estudos e desenvolvimento pessoal</option><option value="trabalho">Trabalho e produtividade</option><option value="saude">Saúde e exercícios</option><option value="casa">Casa e responsabilidades</option><option value="financas">Finanças e compromissos</option><option value="lazer">Lazer e vida pessoal</option><option value="nenhuma">Sem área</option></select>
       <div class="form-row"><div><label for="taskDate">Dia</label><input id="taskDate" name="date" type="date" min="1900-01-01" max="2100-12-31" required></div><div><label for="taskTime">Horário <span class="optional">opcional</span></label><input id="taskTime" name="time" type="time"></div></div>
+      <div id="taskPlanFields" hidden><p id="taskPlanLabel" class="form-hint"></p><div class="form-row"><div><label for="taskDuration">Duração planejada (minutos)</label><input id="taskDuration" type="number" min="1" max="1440" step="1"></div><div><label for="taskActual">Tempo estudado (minutos)</label><input id="taskActual" type="number" min="0" max="1440" step="1" placeholder="Não informado"></div></div></div>
       <div id="reminderOptions" hidden>
         <label for="taskReminder">Aviso na Google Agenda</label>
         <select id="taskReminder" name="reminder" aria-describedby="reminderHint">
@@ -146,6 +168,26 @@
     </form>
   </dialog>
 
+  <dialog id="planDialog" class="dialog dialog-wide">
+    <form id="planForm">
+      <div class="dialog-heading"><div><p class="section-kicker">CURSOS E OBJETIVOS</p><h2 id="planDialogTitle">Novo plano</h2></div><button type="button" class="close-button" data-close="planDialog" aria-label="Fechar">×</button></div>
+      <label for="planName">Nome do curso ou objetivo</label><input id="planName" maxlength="120" required>
+      <label for="planDescription">Descrição <span class="optional">opcional</span></label><textarea id="planDescription" maxlength="1000" rows="2"></textarea>
+      <label for="planCategory">Área das atividades</label><select id="planCategory"><option value="estudos">Estudos e desenvolvimento pessoal</option><option value="trabalho">Trabalho e produtividade</option><option value="saude">Saúde e exercícios</option><option value="casa">Casa e responsabilidades</option><option value="financas">Finanças e compromissos</option><option value="lazer">Lazer e vida pessoal</option><option value="auto">Identificar automaticamente</option><option value="nenhuma">Sem área</option></select>
+      <div class="form-row"><div><label for="planStart">Data de início</label><input id="planStart" type="date" min="1900-01-01" max="2100-12-31" required></div><div><label for="planEnd">Conclusão prevista</label><input id="planEnd" type="date" min="1900-01-01" max="2100-12-31" required></div></div>
+      <div class="form-row"><div><label for="planDays">Duração total (dias corridos)</label><input id="planDays" type="number" min="1" max="73000" step="1" required></div><div><label for="planStartTime">Horário diário de início</label><input id="planStartTime" type="time" required></div></div>
+      <div class="form-row"><div><label for="planHours">Horas disponíveis por dia</label><input id="planHours" type="number" min="0.01" max="24" step="any" required></div><div><label for="planSession">Duração da sessão (minutos)</label><input id="planSession" type="number" min="1" max="1440" step="1" required></div></div>
+      <fieldset id="planWeekdays" class="repeat-days"><legend>Dias disponíveis</legend><label><input type="checkbox" value="0">Dom</label><label><input type="checkbox" value="1">Seg</label><label><input type="checkbox" value="2">Ter</label><label><input type="checkbox" value="3">Qua</label><label><input type="checkbox" value="4">Qui</label><label><input type="checkbox" value="5">Sex</label><label><input type="checkbox" value="6">Sáb</label></fieldset>
+      <label for="planStages">Conteúdo ou etapas <span class="optional">uma por linha</span></label><textarea id="planStages" rows="5" maxlength="7500" required placeholder="HTML&#10;CSS&#10;JavaScript"></textarea>
+      <p id="planFormHint" class="form-hint">As sessões serão distribuídas igualmente entre as etapas e criadas no calendário.</p><p id="planFormError" class="form-error" role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="button button-plain" data-close="planDialog">Cancelar</button><button class="button button-primary" type="submit">Salvar plano</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="completeDialog" class="dialog"><form id="completeForm"><div class="dialog-heading"><div><p class="section-kicker">ATIVIDADE DO PLANO</p><h2>Registrar conclusão</h2></div><button type="button" class="close-button" data-close="completeDialog" aria-label="Fechar">×</button></div><p id="completeTaskName" class="dialog-copy"></p><label for="completeMinutes">Tempo efetivamente estudado (minutos)</label><input id="completeMinutes" type="number" min="0" max="1440" step="1" placeholder="Não informado"><p class="form-hint">Você pode deixar em branco e registrar depois ao editar a atividade.</p><div class="dialog-actions"><button type="button" class="button button-plain" data-close="completeDialog">Cancelar</button><button class="button button-primary" type="submit">Concluir atividade</button></div></form></dialog>
+
+  <dialog id="reorganizeDialog" class="dialog dialog-wide"><div class="dialog-heading"><div><p class="section-kicker">CRONOGRAMA</p><h2>Reorganizar atividades</h2></div><button type="button" class="close-button" data-close="reorganizeDialog" aria-label="Fechar">×</button></div><p id="reorganizePlanName" class="dialog-copy"></p><label for="reorganizeStart">Redistribuir a partir de</label><div class="inline-control"><input id="reorganizeStart" type="date"><button id="reorganizePreviewButton" class="button button-soft" type="button">Atualizar prévia</button></div><p id="reorganizeSummary" class="form-hint"></p><div id="reorganizeList" class="reorganize-list"></div><div class="dialog-actions"><button type="button" class="button button-plain" data-close="reorganizeDialog">Cancelar</button><button id="reorganizeApply" type="button" class="button button-primary" disabled>Confirmar reorganização</button></div></dialog>
+
   <dialog id="googleDialog" class="dialog">
     <div class="dialog-heading"><div><p class="section-kicker">SINCRONIZAÇÃO</p><h2>Conectar Google Agenda</h2></div><button type="button" class="close-button" data-close="googleDialog" aria-label="Fechar">×</button></div>
     <p class="dialog-copy">Conecte a mesma conta no computador e no celular para sincronizar suas tarefas enquanto o aplicativo estiver aberto. Os avisos são enviados pela Google Agenda.</p>
@@ -165,6 +207,8 @@
       <h3>Google Agenda e notificações</h3><p>Conecte a mesma conta Google em cada aparelho para carregar e atualizar as mesmas tarefas. A configuração inicial do Google Cloud deve autorizar o endereço do site e também o endereço local, se você usar os dois.</p>
       <p>Enquanto estiver aberto e conectado, o aplicativo sincroniza tarefas com sua agenda principal. A sessão desta aba continua ao atualizar a página, até o acesso do Google expirar ou você fechar a aba. Se for preciso reconectar, toque no botão do Google. As alterações feitas sem conexão ficam guardadas neste navegador. Se houver alterações simultâneas, o aplicativo preserva uma cópia.</p>
       <p>Os selinhos por atividade contam apenas tarefas concluídas e são calculados neste navegador a partir das suas tarefas. Toque em um selinho para ver o critério.</p>
+      <h3>Planos e recompensas</h3><p>Os planos distribuem sessões no calendário. Ao reorganizar, confira a prévia antes de confirmar; atividades concluídas não mudam. Ao marcar uma atividade como não cumprida, o alerta respeita o volume configurado e a penalidade é registrada uma única vez por ocorrência.</p>
+      <p>Os dados dos planos e o histórico de recompensas sincronizados ficam em eventos privados de apoio na Google Agenda. Como as tarefas, eles sincronizam enquanto o aplicativo está aberto e conectado.</p>
       <p>Gerencie as tarefas no Meu Ano para manter datas, conclusão e lembretes consistentes entre aparelhos. Em tarefas com horário, escolha quando receber o aviso. Sem horário, vale a configuração da Google Agenda para eventos de dia inteiro. O lembrete ocorre na antecedência escolhida.</p>
       <p>No Android, use a mesma conta, deixe a agenda visível e sincronizada e autorize as notificações do Google Agenda nas configurações do celular.</p>
       <h3>Cópia de segurança</h3><p>Use o menu <strong>··· → Baixar cópia de segurança</strong> periodicamente. Limpar os dados do navegador pode apagar alterações ainda não sincronizadas. Na restauração, tarefas com o mesmo identificador são atualizadas.</p>
