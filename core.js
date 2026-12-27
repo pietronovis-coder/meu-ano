@@ -145,28 +145,55 @@
     return { changes, finish, late: Boolean(finish && finish > plan.endDate) };
   }
 
+  function taskOccurrence(task) {
+    return /^ma[0-9a-f]{32}$/.test(task.penaltyKey || "") ? task.penaltyKey : task.id;
+  }
+
+  function overdueAt(task) {
+    if (!Number.isFinite(dateOrdinal(task.date))) return null;
+    const [year, month, day] = task.date.split("-").map(Number);
+    if (!task.time) return new Date(year, month - 1, day + 1, 1, 0, 0, 0).getTime();
+    const minute = timeMinutes(task.time);
+    if (!Number.isFinite(minute)) return null;
+    return new Date(year, month - 1, day, Math.floor(minute / 60), minute % 60, 0, 0).getTime() + 3600000;
+  }
+
   function rewardLedger(operations) {
     const unique = new Map();
     for (const operation of operations) {
       if (!operation || typeof operation.id !== "string" || unique.has(operation.id)) continue;
-      if ((operation.type !== "adjustment" && operation.type !== "penalty") || !Number.isFinite(Number(operation.at))) continue;
+      if (!["adjustment", "penalty", "credit"].includes(operation.type) || !Number.isFinite(Number(operation.at))) continue;
       unique.set(operation.id, operation);
     }
     const ordered = Array.from(unique.values()).sort((a, b) => Number(a.at) - Number(b.at) || a.id.localeCompare(b.id));
-    let balance = 0;
+    let balance = 10, resetCount = 0, lastReset = null;
     const penalties = [];
+    let earnedSinceReset = new Set();
+    const creditByTask = new Map(ordered.filter((operation) => operation.type === "credit").map((operation) => [operation.taskId, operation]));
     for (const operation of ordered) {
-      if (operation.type === "adjustment") {
-        const delta = Number(operation.delta);
-        if (Number.isInteger(delta)) balance = Math.max(0, balance + delta);
-      } else {
-        const lost = balance > 0 ? 1 : 0;
+      if (operation.type === "credit") {
+        balance += 1;
+        earnedSinceReset.add(operation.taskId);
+      } else if (operation.type === "penalty") {
+        const credit = creditByTask.get(operation.taskId);
+        const completedAt = credit && Number(credit.completedAt || credit.at);
+        const cancelled = Boolean(operation.automatic && Number.isFinite(Number(operation.deadlineAt)) && credit && completedAt <= Number(operation.deadlineAt));
+        const legacy = operation.ruleVersion !== 2;
+        let reset = false;
+        const lost = legacy || cancelled ? 0 : 1;
         balance -= lost;
-        penalties.push(Object.assign({}, operation, { lost, balanceAfter: balance }));
+        if (balance === 0) {
+          balance = 10;
+          reset = true;
+          resetCount += 1;
+          lastReset = { at: Number(operation.at), id: operation.id };
+          earnedSinceReset = new Set();
+        }
+        penalties.push(Object.assign({}, operation, { lost, cancelled, legacy, reset, balanceAfter: balance }));
       }
     }
-    return { balance, penalties: penalties.reverse() };
+    return { balance, penalties: penalties.reverse(), resetCount, lastReset, earnedSinceReset };
   }
 
-  return { CATEGORIES, CATEGORY_IDS, MAX_SESSIONS, categoryFor, dateOrdinal, fromOrdinal, timeMinutes, asTime, validatePlan, createSchedule, planMetrics, reorganize, rewardLedger };
+  return { CATEGORIES, CATEGORY_IDS, MAX_SESSIONS, categoryFor, dateOrdinal, fromOrdinal, timeMinutes, asTime, validatePlan, createSchedule, planMetrics, reorganize, taskOccurrence, overdueAt, rewardLedger };
 }));

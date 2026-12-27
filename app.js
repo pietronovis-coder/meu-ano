@@ -2,9 +2,9 @@
   "use strict";
 
   // Um HTML antigo em cache pode carregar o JavaScript novo após a publicação.
-  if (!window.MeuAnoCore || !document.getElementById("plansSection")) {
+  if (!window.MeuAnoCore || !window.MeuAnoCore.overdueAt || !document.getElementById("plansSection")) {
     const updated = new URL(location.href);
-    if (updated.searchParams.get("meuano_v") !== "2") { updated.searchParams.set("meuano_v", "2"); location.replace(updated.href); }
+    if (updated.searchParams.get("meuano_v") !== "3") { updated.searchParams.set("meuano_v", "3"); location.replace(updated.href); }
     else console.error("Não foi possível carregar os arquivos atualizados do Meu Ano.");
     return;
   }
@@ -429,7 +429,9 @@
   }
 
   function renderProgress() {
-    const completed = state.tasks.filter((task) => task.completed);
+    const ledger = Core.rewardLedger(state.rewardOps);
+    const completed = state.tasks.filter((task) => task.completed && (!ledger.lastReset || ledger.earnedSinceReset.has(Core.taskOccurrence(task))));
+    const countedIds = new Set(completed.map((task) => task.id));
     const xp = completed.length * 10;
     const level = Math.floor(xp / 50) + 1;
     const levelProgress = xp % 50;
@@ -456,7 +458,7 @@
       { icon: "🍪", name: "3 no dia", detail: "3 tarefas concluídas no mesmo dia", count: Math.max(0, ...dateCounts.values()), target: 3 },
       { icon: "🔥", name: "3 dias", detail: "Tarefas concluídas em 3 dias seguidos", count: longest, target: 3 }
     ];
-    const activityBadges = activityAchievements(state.tasks);
+    const activityBadges = activityAchievements(state.tasks.map((task) => Object.assign({}, task, { completed: countedIds.has(task.id) })));
     const categoryBadges = Core.CATEGORIES.map((category) => ({ icon: category.icon, name: category.badge,
       detail: "1 atividade concluída em " + category.label.toLowerCase(),
       count: completed.filter((task) => Core.categoryFor(task) === category.id).length, target: 1 }));
@@ -518,7 +520,6 @@
   function renderRewards() {
     const ledger = Core.rewardLedger(state.rewardOps);
     $("rewardBalance").textContent = String(ledger.balance);
-    if (document.activeElement !== $("rewardBalanceInput")) $("rewardBalanceInput").value = String(ledger.balance);
     if (document.activeElement !== $("alertVolume")) $("alertVolume").value = String(state.settings.alertVolume);
     $("alertVolumeLabel").textContent = state.settings.alertVolume + "%";
     $("alertMuted").checked = state.settings.alertMuted;
@@ -527,23 +528,13 @@
     for (const penalty of ledger.penalties) {
       const time = new Date(Number(penalty.at));
       const when = Number.isNaN(time.getTime()) ? "Data não informada" : new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(time);
-      history.appendChild(node("div", "reward-history-item", penalty.title + " · " + when + " · " + penalty.lost + (penalty.lost === 1 ? " recompensa descontada" : " recompensas descontadas") + " · saldo após: " + penalty.balanceAfter));
+      const description = penalty.legacy ? "registro anterior às regras atuais" : penalty.cancelled ? "concluída no prazo; desconto cancelado" : "1 recompensa descontada" + (penalty.reset ? " · conquistas reiniciadas" : "") + " · saldo após: " + penalty.balanceAfter;
+      history.appendChild(node("div", "reward-history-item", penalty.title + " · " + when + " · " + description));
     }
   }
 
   function nextOperationTime() {
     return state.rewardOps.reduce((time, operation) => Math.max(time, Number(operation.at) + 1 || 0), Date.now());
-  }
-
-  function saveRewardBalance(event) {
-    event.preventDefault();
-    const target = Number($("rewardBalanceInput").value);
-    if (!Number.isInteger(target) || target < 0 || target > 1000000) { notify("Informe um saldo entre 0 e 1.000.000."); return; }
-    const delta = target - Core.rewardLedger(state.rewardOps).balance;
-    if (!delta) { notify("Saldo mantido."); return; }
-    const operation = { id: newRecordId("ra"), type: "adjustment", delta, at: nextOperationTime(), revision: 1, dirty: true };
-    if (!changeState((next) => next.rewardOps.push(operation))) return;
-    render(); notify("Saldo de recompensas atualizado."); syncNow();
   }
 
   function saveAudioSettings() {
@@ -864,19 +855,30 @@
   }
 
   function applyTaskCompletion(id, completed, actualMinutes) {
+    if (completed) checkOverdueTasks();
+    let addedCredit = false;
     const ok = changeState((next) => {
       const task = next.tasks.find((item) => item.id === id);
       if (!task) return;
+      const wasCompleted = task.completed;
       task.completed = completed;
       if (completed) task.missed = false;
       if (actualMinutes !== undefined) task.actualMinutes = actualMinutes;
       task.completedAt = completed ? Date.now() : null;
       task.dirty = true;
       task.revision += 1;
+      if (completed && !wasCompleted) {
+        const occurrence = Core.taskOccurrence(task);
+        const operationId = "rc" + occurrence.slice(2);
+        if (!next.rewardOps.some((operation) => operation.id === operationId)) {
+          next.rewardOps.push({ id: operationId, type: "credit", taskId: occurrence, title: task.title, at: nextOperationTime(), completedAt: task.completedAt, revision: 1, dirty: true });
+          addedCredit = true;
+        }
+      }
     });
     if (!ok) { render(); return; }
     render();
-    if (completed) notify("Tarefa concluída. +10 pontos.");
+    if (completed) notify(addedCredit ? "Tarefa concluída. +1 no saldo de recompensas." : "Tarefa concluída. O saldo desta ocorrência já foi contabilizado.");
     syncNow();
   }
 
@@ -918,7 +920,7 @@
     const task = state.tasks.find((item) => item.id === id);
     if (!task || task.completed || task.missed) return;
     playMissedAlert();
-    const occurrence = /^ma[0-9a-f]{32}$/.test(task.penaltyKey || "") ? task.penaltyKey : task.id;
+    const occurrence = Core.taskOccurrence(task);
     const operationId = "pn" + occurrence.slice(2);
     const alreadyRecorded = state.rewardOps.some((operation) => operation.id === operationId);
     const at = nextOperationTime();
@@ -927,16 +929,44 @@
       if (!current) return;
       current.missed = true; current.completed = false; current.completedAt = null; current.penaltyKey = occurrence;
       current.dirty = true; current.revision += 1;
-      if (!next.rewardOps.some((operation) => operation.id === operationId)) next.rewardOps.push({ id: operationId, type: "penalty", taskId: occurrence, title: current.title, at, revision: 1, dirty: true });
+      if (!next.rewardOps.some((operation) => operation.id === operationId)) next.rewardOps.push({ id: operationId, type: "penalty", taskId: occurrence, title: current.title, at, ruleVersion: 2, revision: 1, dirty: true });
     });
     if (!ok) { render(); return; }
     const ledger = Core.rewardLedger(state.rewardOps);
     const penalty = ledger.penalties.find((item) => item.id === operationId);
     render();
     if (alreadyRecorded) notify("Penalidade desta ocorrência já registrada. Saldo: " + ledger.balance + ".");
-    else if (penalty && penalty.lost) notify("Penalidade: 1 recompensa descontada. Saldo: " + ledger.balance + ".");
-    else notify("Não há recompensas disponíveis para descontar. Saldo: " + ledger.balance + ".");
+    else if (penalty && penalty.reset) notify("Saldo zerado: conquistas reiniciadas e saldo restaurado para 10.");
+    else notify("Penalidade: 1 recompensa descontada. Saldo: " + ledger.balance + ".");
     syncNow();
+  }
+
+  function checkOverdueTasks(now = Date.now()) {
+    const overdue = state.tasks.map((task) => ({ task, deadline: Core.overdueAt(task) }))
+      .filter(({ task, deadline }) => !task.completed && !task.missed && deadline !== null && deadline <= now)
+      .sort((a, b) => a.deadline - b.deadline || a.task.id.localeCompare(b.task.id));
+    if (!overdue.length) return false;
+    const before = Core.rewardLedger(state.rewardOps);
+    const at = nextOperationTime();
+    let added = 0;
+    const ok = changeState((next) => {
+      for (const item of overdue) {
+        const task = next.tasks.find((value) => value.id === item.task.id);
+        if (!task || task.completed || task.missed) continue;
+        const occurrence = Core.taskOccurrence(task), id = "pn" + occurrence.slice(2);
+        task.missed = true; task.completed = false; task.completedAt = null; task.penaltyKey = occurrence;
+        task.dirty = true; task.revision += 1;
+        if (!next.rewardOps.some((operation) => operation.id === id)) {
+          next.rewardOps.push({ id, type: "penalty", taskId: occurrence, title: task.title, at: at + added, ruleVersion: 2, automatic: true, deadlineAt: item.deadline, revision: 1, dirty: true });
+          added += 1;
+        }
+      }
+    });
+    if (!ok) return false;
+    const after = Core.rewardLedger(state.rewardOps);
+    if (after.resetCount > before.resetCount) notify("Tarefas atrasadas verificadas. O saldo chegou a zero; as conquistas foram reiniciadas e o saldo voltou a 10.");
+    else notify(overdue.length + (overdue.length === 1 ? " tarefa marcada como incompleta." : " tarefas marcadas como incompletas.") + " Saldo: " + after.balance + ".");
+    return true;
   }
 
   function reopenTask(id) {
@@ -1213,7 +1243,7 @@
 
   function recordKind(id) {
     if (/^pl[0-9a-f]{32}$/.test(id || "")) return "plan";
-    if (/^(ra|pn)[0-9a-f]{32}$/.test(id || "")) return "reward";
+    if (/^(ra|pn|rc)[0-9a-f]{32}$/.test(id || "")) return "reward";
     return null;
   }
 
@@ -1230,6 +1260,11 @@
         if (!/^ra/.test(clean.id) || !Number.isInteger(clean.delta) || Math.abs(clean.delta) > 1000000) throw new Error("Um ajuste de saldo é inválido.");
       } else if (clean.type === "penalty") {
         if (!/^pn/.test(clean.id) || !/^ma[0-9a-f]{32}$/.test(clean.taskId || "") || clean.id !== "pn" + clean.taskId.slice(2) || typeof clean.title !== "string" || !clean.title.trim() || clean.title.length > 120) throw new Error("Uma penalidade é inválida.");
+        if (clean.ruleVersion !== undefined && clean.ruleVersion !== 2) throw new Error("Uma penalidade tem versão inválida.");
+        if (clean.automatic !== undefined && typeof clean.automatic !== "boolean") throw new Error("Uma penalidade automática é inválida.");
+        if (clean.automatic && (!Number.isFinite(Number(clean.deadlineAt)) || Number(clean.deadlineAt) <= 0)) throw new Error("O prazo de uma penalidade é inválido.");
+      } else if (clean.type === "credit") {
+        if (!/^rc/.test(clean.id) || !/^ma[0-9a-f]{32}$/.test(clean.taskId || "") || clean.id !== "rc" + clean.taskId.slice(2) || typeof clean.title !== "string" || !clean.title.trim() || clean.title.length > 120 || !Number.isFinite(Number(clean.completedAt)) || Number(clean.completedAt) <= 0) throw new Error("Um crédito de recompensa é inválido.");
       } else throw new Error("Um registro de recompensa é inválido.");
     }
     return clean;
@@ -1495,6 +1530,7 @@
     renderGoogleStatus();
     try {
       await pullRemoteTasks();
+      checkOverdueTasks();
       render();
       while (activeToken()) {
         const deletion = state.pendingDeletes[0];
@@ -1685,7 +1721,6 @@
   $("planStart").addEventListener("change", updatePlanDays);
   $("planEnd").addEventListener("change", updatePlanDays);
   $("planDays").addEventListener("input", updatePlanEnd);
-  $("rewardForm").addEventListener("submit", saveRewardBalance);
   $("alertVolume").addEventListener("input", saveAudioSettings);
   $("alertMuted").addEventListener("change", saveAudioSettings);
   $("completeForm").addEventListener("submit", completePlanTask);
@@ -1764,14 +1799,20 @@
   document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => $(button.dataset.close).close()));
   document.addEventListener("click", (event) => { if (!$("moreMenu").contains(event.target)) $("moreMenu").open = false; });
   window.addEventListener("online", () => { if (activeToken()) syncNow(); });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && activeToken()) syncNow(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (activeToken()) syncNow(); else if (checkOverdueTasks()) render();
+  });
   window.addEventListener("storage", (event) => {
     if (event.key === STORAGE_KEY) { state = loadState(); render(); }
   });
   setInterval(renderGoogleStatus, 15000);
-  setInterval(() => { if (document.visibilityState === "visible" && activeToken()) syncNow(); }, 60000);
+  setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    if (activeToken()) syncNow(); else if (checkOverdueTasks()) render();
+  }, 60000);
   initTheme();
   const restoredSession = restoreGoogleSession();
   render();
-  if (restoredSession) syncNow();
+  if (restoredSession) syncNow(); else if (checkOverdueTasks()) render();
 }());

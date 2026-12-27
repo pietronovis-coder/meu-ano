@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Meu Ano — calendário de tarefas</title>
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="core.js?v=2" defer></script>
-  <script src="app.js?v=2" defer></script>
+  <script src="core.js?v=3" defer></script>
+  <script src="app.js?v=3" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -100,9 +100,10 @@
       <div id="plansList" class="plans-list"></div>
     </section>
     <section id="rewardsSection" class="feature-section surface" aria-labelledby="rewardsHeading">
-      <div class="feature-heading"><div><p class="section-kicker">ACOMPANHAMENTO</p><h2 id="rewardsHeading">Recompensas</h2></div><div class="reward-total"><strong id="rewardBalance">0</strong><span>disponíveis</span></div></div>
-      <p class="feature-copy">Uma tarefa marcada como não cumprida desconta uma unidade, apenas uma vez por ocorrência.</p>
-      <form id="rewardForm" class="reward-form"><label for="rewardBalanceInput">Ajustar saldo disponível</label><div class="inline-control"><input id="rewardBalanceInput" type="number" min="0" max="1000000" step="1" required><button class="button button-soft" type="submit">Salvar saldo</button></div></form>
+      <div class="feature-heading"><div><p class="section-kicker">ACOMPANHAMENTO</p><h2 id="rewardsHeading">Recompensas</h2></div><div class="reward-total"><strong id="rewardBalance">10</strong><span>disponíveis</span></div></div>
+      <p class="feature-copy">Saldo inicial: 10. Cada tarefa concluída soma 1; cada ocorrência não cumprida desconta 1. Ao chegar a zero, as conquistas recomeçam e o saldo volta a 10.</p>
+      <p class="feature-copy">Uma tarefa fica incompleta uma hora após o horário marcado; tarefas sem horário, à 1h do dia seguinte. O saldo é calculado automaticamente.</p>
+      <p class="feature-copy">Os prazos são verificados ao abrir e enquanto a página estiver visível. Com a automação Google configurada, tarefas sincronizadas também são verificadas com a página fechada.</p>
       <div class="audio-settings"><label for="alertVolume">Volume do alerta <strong id="alertVolumeLabel">50%</strong></label><input id="alertVolume" type="range" min="0" max="100" step="5"><label class="mute-control"><input id="alertMuted" type="checkbox"> Silenciar alertas</label></div>
       <details class="reward-history"><summary>Histórico de penalidades</summary><div id="rewardHistory"></div></details>
     </section>
@@ -207,7 +208,7 @@
       <h3>Google Agenda e notificações</h3><p>Conecte a mesma conta Google em cada aparelho para carregar e atualizar as mesmas tarefas. A configuração inicial do Google Cloud deve autorizar o endereço do site e também o endereço local, se você usar os dois.</p>
       <p>Enquanto estiver aberto e conectado, o aplicativo sincroniza tarefas com sua agenda principal. A sessão desta aba continua ao atualizar a página, até o acesso do Google expirar ou você fechar a aba. Se for preciso reconectar, toque no botão do Google. As alterações feitas sem conexão ficam guardadas neste navegador. Se houver alterações simultâneas, o aplicativo preserva uma cópia.</p>
       <p>Os selinhos por atividade contam apenas tarefas concluídas e são calculados neste navegador a partir das suas tarefas. Toque em um selinho para ver o critério.</p>
-      <h3>Planos e recompensas</h3><p>Os planos distribuem sessões no calendário. Ao reorganizar, confira a prévia antes de confirmar; atividades concluídas não mudam. Ao marcar uma atividade como não cumprida, o alerta respeita o volume configurado e a penalidade é registrada uma única vez por ocorrência.</p>
+      <h3>Planos e recompensas</h3><p>Os planos distribuem sessões no calendário. Ao reorganizar, confira a prévia antes de confirmar; atividades concluídas não mudam. O saldo começa em 10, recebe 1 por tarefa concluída e perde 1 por ocorrência não cumprida. Ao zerar, as conquistas recomeçam e o saldo volta a 10. Marcar manualmente uma atividade como não cumprida reproduz o alerta configurado.</p>
       <p>Os dados dos planos e o histórico de recompensas sincronizados ficam em eventos privados de apoio na Google Agenda. Como as tarefas, eles sincronizam enquanto o aplicativo está aberto e conectado.</p>
       <p>Gerencie as tarefas no Meu Ano para manter datas, conclusão e lembretes consistentes entre aparelhos. Em tarefas com horário, escolha quando receber o aviso. Sem horário, vale a configuração da Google Agenda para eventos de dia inteiro. O lembrete ocorre na antecedência escolhida.</p>
       <p>No Android, use a mesma conta, deixe a agenda visível e sincronizada e autorize as notificações do Google Agenda nas configurações do celular.</p>

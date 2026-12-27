@@ -13,9 +13,18 @@ atividades concluídas. O tempo efetivamente estudado é informado pelo usuário
 
 As tarefas podem ser classificadas em seis áreas para desbloquear selinhos;
 a sugestão automática pode ser alterada ao criar ou editar uma tarefa. Em
-**Recompensas**, o saldo é ajustável. Marcar uma ocorrência como não cumprida
-emite um alerta, quando ativado, e desconta no máximo uma unidade por ocorrência.
-Reabrir uma tarefa não apaga seu histórico nem devolve automaticamente o saldo.
+**Recompensas**, o saldo começa em 10, soma uma unidade por ocorrência concluída
+e perde uma unidade por ocorrência não cumprida. Ao zerar, as conquistas e o
+progresso dos selinhos recomeçam e o saldo retorna a 10; tarefas e histórico são
+preservados. Cada ocorrência é creditada e penalizada no máximo uma vez. Ajustes
+e penalidades anteriores às regras atuais continuam no histórico, sem alterar o
+saldo inicial. Marcar manualmente uma ocorrência como não cumprida emite um
+alerta, quando ativado. Reabrir uma tarefa não apaga seu histórico.
+
+O aplicativo marca tarefas como incompletas uma hora após o horário previsto;
+tarefas sem horário vencem à 1h do dia seguinte. A regra também se aplica às
+atividades anteriormente atrasadas. A verificação ocorre ao abrir o aplicativo e
+enquanto a página estiver visível. Ela não reproduz som automaticamente ao abrir.
 
 O site pode ser hospedado gratuitamente no GitHub Pages. As tarefas são
 armazenadas no navegador e sincronizadas com a Google Agenda da conta
@@ -39,3 +48,15 @@ com o computador desligado. Alterações feitas offline permanecem no navegador
 até a próxima conexão.
 O menu do aplicativo permite baixar cópias de segurança de tarefas, planos e
 recompensas e restaurar também cópias antigas apenas de tarefas.
+
+## Verificação com o aplicativo fechado
+
+Opcionalmente, crie um projeto no Google Apps Script da mesma conta Google,
+copie `automatizacao-google.gs` e o conteúdo de `appsscript.json` para o projeto
+e execute `instalarAutomacao` após revisar as permissões. O projeto verifica a
+agenda a cada minuto, sujeito ao funcionamento e às cotas do Google, e processa
+até 30 tarefas vencidas por execução. O fuso configurado é America/Sao_Paulo;
+altere-o no manifesto se a agenda usar outro fuso. A automação acessa e altera
+eventos da sua agenda própria, faz requisições à API do Google e instala seu
+próprio acionador. Ela só verifica tarefas já sincronizadas com a Google Agenda.
+O serviço é independente do GitHub Pages; publicar estes arquivos não o ativa.
